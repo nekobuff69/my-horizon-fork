@@ -43,6 +43,16 @@ class ToolRequest(BaseModel):
     arguments: dict[str, Any]
     purpose: str
 
+    @model_validator(mode="after")
+    def validate_search_query(self) -> "ToolRequest":
+        if self.tool in {"web_search", "history_search"}:
+            query = self.arguments.get("query")
+            if not isinstance(query, str) or not query.strip():
+                raise ValueError(
+                    f"{self.tool} requires a non-empty arguments.query"
+                )
+        return self
+
 
 class ToolPlan(BaseModel):
     tool_requests: list[ToolRequest] = Field(default_factory=list)
@@ -176,7 +186,14 @@ class ContentEnricher:
                     "\n\nYour previous response did not satisfy the output contract. "
                     f"Validation error: {exc}. Return only a corrected JSON object."
                 )
-        raise ValueError(error_message) from validation_error
+        if isinstance(validation_error, ValidationError):
+            details = "; ".join(
+                f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
+                for error in validation_error.errors(include_input=False)
+            )
+        else:
+            details = str(validation_error)
+        raise ValueError(f"{error_message}: {details}") from validation_error
 
     async def enrich_batch(self, items: list[ContentItem]) -> EnrichmentBatchResult:
         semaphore = asyncio.Semaphore(self._get_concurrency())
