@@ -1,11 +1,16 @@
 {
-  "id": "tech-news",
-  "name": "Technology News",
+  "id": "ai-society",
+  "name": "AI & Society",
   "display_names": {
-    "zh": "科技新闻"
+    "zh": "AI与社会"
   },
   "match": "match.md",
   "analysis": "analysis.md",
+  "content": {
+    "analysis_max_chars": 2000,
+    "enrichment_max_chars": 12000,
+    "sampling": "head-middle-tail"
+  },
   "enrichment": {
     "prompt": "enrichment.md",
     "blocks": [
@@ -18,16 +23,10 @@
       {
         "id": "background",
         "type": "section",
-        "tools": ["history_search", "web_search"]
+        "tools": ["web_search"]
       },
       {
-        "id": "impact",
-        "type": "section",
-        "tools": ["web_search"],
-        "optional": true
-      },
-      {
-        "id": "community_discussion",
+        "id": "content_angle",
         "type": "section",
         "tools": [],
         "optional": true

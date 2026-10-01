@@ -201,6 +201,9 @@ class AIConfig(BaseModel):
     # Azure OpenAI specific; required when provider == AZURE
     azure_endpoint_env: Optional[str] = None
     api_version: Optional[str] = None
+    # Optional extra HTTP request headers, e.g. x-opencode-session required
+    # by OpenCode Go, or a custom User-Agent.
+    headers: Optional[Dict[str, str]] = None
 
     @field_validator("languages")
     @classmethod

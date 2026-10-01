@@ -2,17 +2,51 @@
 
 import asyncio
 from dataclasses import dataclass
-from datetime import timezone
 import logging
 from pathlib import Path
 from typing import Any
 
-from ddgs import DDGS
+from ddgs.ddgs import DDGS  # real class; `from ddgs import DDGS` is a lazy proxy that breaks subclassing
 
 from ..models import ContentItem
 from .history import HistorySearchTool
 
 logger = logging.getLogger(__name__)
+
+# Pin web-search browser impersonation to Chrome on Windows. The stock ddgs
+# HttpClient randomly picks a target (including safari_*), which intermittently
+# fails with safari-related errors.
+try:
+    import primp
+    from ddgs.http_client import HttpClient
+
+    class _PinnedHttpClient(HttpClient):
+        """HttpClient with browser impersonation pinned to Chrome on Windows."""
+
+        def __init__(self, proxy: str | None = None, timeout: int | None = None, *, verify: bool | str = True) -> None:
+            self.client = primp.Client(
+                proxy=proxy,
+                timeout=timeout,
+                impersonate="chrome_144",
+                impersonate_os="windows",
+                verify=verify if isinstance(verify, bool) else True,
+                ca_cert_file=verify if isinstance(verify, str) else None,
+            )
+
+    class _PinnedDDGS(DDGS):
+        """DDGS whose search engines all use the pinned Chrome/Windows client."""
+
+        def _get_engines(self, category: str, backend: str):
+            engines = super()._get_engines(category, backend)
+            for engine in engines:
+                engine.http_client = _PinnedHttpClient(
+                    proxy=self._proxy, timeout=self._timeout, verify=self._verify
+                )
+            return engines
+
+    _search_client = _PinnedDDGS
+except ImportError:
+    _search_client = DDGS
 
 
 @dataclass(frozen=True)
@@ -31,7 +65,7 @@ class WebSearchTool:
         if not isinstance(query, str) or not query.strip():
             raise ValueError("web_search requires a non-empty query")
         try:
-            raw = await asyncio.to_thread(DDGS().text, query.strip(), max_results=3)
+            raw = await asyncio.to_thread(_search_client().text, query.strip(), max_results=3)
         except Exception as exc:
             logger.warning("web_search failed for %r: %s", query, exc)
             return []
@@ -74,7 +108,7 @@ class ToolRegistry:
         if isinstance(implementation, HistorySearchTool) and current_item is not None:
             results = await implementation.execute(
                 arguments,
-                before=current_item.published_at.astimezone(timezone.utc).date(),
+                before=current_item.published_at.astimezone().date(),
                 exclude_url=str(current_item.url),
             )
         else:

@@ -128,6 +128,8 @@ class AnthropicClient(AIClient):
         api_key = _resolve_api_key(config)
 
         kwargs = {"api_key": api_key}
+        if config.headers:
+            kwargs["default_headers"] = dict(config.headers)
         if config.base_url:
             kwargs["base_url"] = config.base_url
 
@@ -207,6 +209,8 @@ class OpenAIClient(AIClient):
         api_key = _resolve_api_key(config, fallback=fallback)
 
         kwargs = {"api_key": api_key}
+        if config.headers:
+            kwargs["default_headers"] = dict(config.headers)
         base_url = self._resolve_base_url(config)
         if base_url:
             kwargs["base_url"] = base_url
@@ -661,6 +665,7 @@ def _create_chained_client(config: AIConfig) -> ChainedAIClient:
             analysis_concurrency=config.analysis_concurrency,
             enrichment_concurrency=config.enrichment_concurrency,
             languages=config.languages,
+            headers=config.headers,
             azure_endpoint_env=(
                 config.azure_endpoint_env or defaults.get("azure_endpoint_env")
                 if provider == AIProvider.AZURE

@@ -12,6 +12,7 @@ from rich.panel import Panel
 
 from .._cli import add_data_dir_arguments, add_log_level_argument
 from ..logging_config import configure_logging
+from ..timeutils import local_today_str
 
 from ..ai.summarizer import DailySummarizer
 from ..console_icons import IconStyle, get_icons
@@ -136,7 +137,7 @@ async def _run_test(
     icon_style: IconStyle = "emoji",
 ) -> None:
     """Execute the webhook test."""
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = local_today_str()
     items = _make_test_items()
     summarizer = DailySummarizer()
     summary = await summarizer.generate_summary(items, today, len(items), language=lang)

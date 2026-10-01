@@ -13,6 +13,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from rich.console import Console
 
 from ..processing import ProfileRegistry
+from ..timeutils import local_today_str
 from .errors import HorizonMcpError
 from .horizon_adapter import (
     apply_source_filter,
@@ -552,7 +553,7 @@ class HorizonPipelineService:
         )
 
         total_fetched = self._total_fetched(run_id, fallback=len(items))
-        date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        date_str = local_today_str()
 
         summarizer = ctx.runtime.DailySummarizer(
             profile_names=self._profiles(ctx).names,

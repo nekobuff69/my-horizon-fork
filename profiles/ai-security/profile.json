@@ -1,14 +1,14 @@
 {
-  "id": "finance-news",
-  "name": "Financial News",
+  "id": "ai-security",
+  "name": "AI Security & Safety",
   "display_names": {
-    "zh": "财经新闻"
+    "zh": "AI安全"
   },
   "match": "match.md",
   "analysis": "analysis.md",
   "content": {
-    "analysis_max_chars": 4000,
-    "enrichment_max_chars": 8000,
+    "analysis_max_chars": 1500,
+    "enrichment_max_chars": 12000,
     "sampling": "prefix"
   },
   "enrichment": {
@@ -29,6 +29,12 @@
         "id": "impact",
         "type": "section",
         "tools": ["web_search"],
+        "optional": true
+      },
+      {
+        "id": "community_discussion",
+        "type": "section",
+        "tools": [],
         "optional": true
       }
     ]
