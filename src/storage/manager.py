@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,18 @@ from ..models import Config
 # Matches ${VAR_NAME} in string config values. Names follow env-var rules
 # (ASCII letters, digits, underscore; must not start with a digit).
 _ENV_VAR_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+# Emitted URL keys are kept this long so a widened per-source window cannot
+# re-emit an article from months ago, while still covering the slowest feeds.
+SEEN_RETENTION_DAYS = 120
+
+
+def _parse_seen_date(value: str) -> date:
+    """Parse a stored publish date, falling back to the epoch when malformed."""
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return date.fromordinal(1)
 
 
 def safe_output_path(root: Path, filename: str) -> Path:
@@ -128,6 +141,57 @@ class StorageManager:
         _atomic_write_text(filepath, markdown)
 
         return filepath
+
+    def load_seen(self) -> dict[str, str]:
+        """Load the URL keys of already-published items, mapped to publish date.
+
+        Feeds that publish slower than the collection window are re-read on
+        every run, so without this record the same article is analyzed and
+        re-emitted repeatedly.
+        """
+        seen_path = self.data_dir / "seen.json"
+        if not seen_path.exists():
+            return {}
+
+        try:
+            with open(seen_path, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            return {}
+
+        if not isinstance(payload, dict):
+            return {}
+        return {
+            str(key): str(value)
+            for key, value in payload.items()
+            if isinstance(value, str)
+        }
+
+    def save_seen(self, seen: dict[str, str]) -> Path:
+        """Persist published URL keys, dropping entries past the retention span."""
+        seen_path = self.data_dir / "seen.json"
+        cutoff = date.today() - timedelta(days=SEEN_RETENTION_DAYS)
+        retained = {
+            key: published
+            for key, published in seen.items()
+            if _parse_seen_date(published) >= cutoff
+        }
+        _atomic_write_text(
+            seen_path,
+            json.dumps(
+                dict(sorted(retained.items(), key=lambda pair: pair[1])),
+                indent=2,
+            )
+            + "\n",
+        )
+        return seen_path
+
+    def record_published(self, url_keys: list[str], published_on: str) -> Path:
+        """Mark URL keys as published on the given date, merging existing state."""
+        seen = self.load_seen()
+        for key in url_keys:
+            seen[key] = published_on
+        return self.save_seen(seen)
 
     def load_subscribers(self) -> list:
         """Loads the list of email subscribers."""

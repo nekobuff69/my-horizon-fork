@@ -69,6 +69,27 @@ dropped:
 | `--log-file PATH` | `logs/horizon.log` | Verbose rotating run log; `--log-file ''` disables it |
 | `-l`, `--log-level LEVEL` | `WARNING` | Console logging level only; the file always keeps DEBUG |
 
+## Published Item History
+
+Horizon remembers which articles it has already put in a digest. After each
+run it writes `data/seen.json`, mapping a normalized URL identity to the date
+it was published. On the next run, fetched items matching a recorded entry are
+dropped before analysis.
+
+This is what makes a widened `window_hours` safe. A weekly feed read with a
+168-hour window returns the same article on seven consecutive daily runs;
+without this record each return would cost an analysis call and could occupy
+a slot in `digest.max_items`. With it, an article is analyzed once and then
+skipped until it leaves the retention span.
+
+Only items that reach a digest are recorded. Anything filtered out by a
+threshold stays eligible, so lowering a threshold can still surface it later.
+
+Entries are kept for 120 days and pruned on write, which covers the widest
+per-source window. Deleting `data/seen.json` makes the next run treat every
+fetched item as new. Identity ignores `utm_*` and common click-tracking
+parameters, so the same article shared with a campaign link counts once.
+
 ## Interactive Wizard
 
 `horizon-wizard` asks about your interests and generates `data/config.json` from matched presets and, optionally, AI recommendations:

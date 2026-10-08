@@ -61,6 +61,7 @@ _TRACKING_QUERY_PARAMETERS = {
 }
 
 
+
 def _deduplication_url_key(url: str) -> tuple[str, str, str, str, Optional[int], str, str]:
     """Return a conservative URL identity key for cross-source deduplication."""
     parsed = urlsplit(url)
@@ -86,6 +87,13 @@ def _deduplication_url_key(url: str) -> tuple[str, str, str, str, Optional[int],
         port,
         path,
         "&".join(query_parts),
+    )
+
+
+def _seen_key(url: str) -> str:
+    """Serialize a URL identity tuple into a stable JSON object key."""
+    return "\x1f".join(
+        "" if part is None else str(part) for part in _deduplication_url_key(url)
     )
 
 
@@ -416,6 +424,10 @@ class HorizonOrchestrator:
                 if self.wechat_notifier:
                     await self.wechat_notifier.send_daily_summary(summary, lang)
 
+            # Only items that reached a digest count as published; anything
+            # filtered out stays eligible for a later run.
+            self.record_published(important_items, today)
+
             self.console.print(
                 f"[bold green]{self.icons['success']} "
                 "Horizon completed successfully![/bold green]"
@@ -545,7 +557,42 @@ class HorizonOrchestrator:
             for outcome in outcomes:
                 all_items.extend(outcome.items)
 
-            return all_items
+            return self.filter_published(all_items)
+
+    def filter_published(self, items: List[ContentItem]) -> List[ContentItem]:
+        """Drop items already published in an earlier digest.
+
+        Feeds with a widened ``window_hours`` are re-read on every run, so the
+        same article reappears until it falls outside the window. Without this
+        filter a weekly feed re-emits each of its items on seven consecutive
+        daily runs, and every repeat costs an analysis call.
+        """
+        seen = self.storage.load_seen()
+        if not seen:
+            return items
+
+        fresh: List[ContentItem] = []
+        repeated = 0
+        for item in items:
+            key = _seen_key(str(item.url))
+            if key in seen:
+                repeated += 1
+                continue
+            fresh.append(item)
+
+        if repeated:
+            logger.info(
+                "skipped %d already-published items (%d fetched)", repeated, len(items)
+            )
+        return fresh
+
+    def record_published(self, items: List[ContentItem], published_on: str) -> None:
+        """Record the items emitted by a digest so later runs skip them."""
+        if not items:
+            return
+        keys = [_seen_key(str(item.url)) for item in items]
+        path = self.storage.record_published(keys, published_on)
+        logger.info("recorded %d published items in %s", len(keys), path)
 
     async def _fetch_with_progress(
         self, name: str, scraper, since: datetime

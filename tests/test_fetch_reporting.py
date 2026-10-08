@@ -13,6 +13,7 @@ from rich.console import Console
 from src.models import ContentItem, SourceType
 from src.orchestrator import FetchReport, HorizonOrchestrator, SourceFetchOutcome
 from src.run_recorder import RunRecorder
+from src.storage.manager import StorageManager
 
 
 SINCE = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -30,11 +31,11 @@ def make_item(item_id: str) -> ContentItem:
     )
 
 
-def make_orchestrator() -> HorizonOrchestrator:
+def make_orchestrator(tmp_path: Path) -> HorizonOrchestrator:
     orchestrator = object.__new__(HorizonOrchestrator)
     orchestrator.console = Console(file=StringIO())
-    orchestrator.last_fetch_report = None
-    orchestrator.run_recorder = RunRecorder(Path("."), enabled=False)
+    orchestrator.run_recorder = RunRecorder(tmp_path / "runs", enabled=False)
+    orchestrator.storage = StorageManager(data_dir=str(tmp_path))
     orchestrator.webhook_notifier = None
     orchestrator.wechat_notifier = None
     return orchestrator
@@ -68,8 +69,8 @@ class StubScraper:
         return self.result
 
 
-def test_all_success_empty_has_normal_success_report(monkeypatch) -> None:
-    orchestrator = make_orchestrator()
+def test_all_success_empty_has_normal_success_report(monkeypatch, tmp_path: Path) -> None:
+    orchestrator = make_orchestrator(tmp_path)
     orchestrator.config = SimpleNamespace(  # type: ignore[assignment]
         sources=make_sources(github=[object()]), extractors={}
     )
@@ -87,8 +88,8 @@ def test_all_success_empty_has_normal_success_report(monkeypatch) -> None:
     assert orchestrator.last_fetch_report.to_dict()["empty"] == 1
 
 
-def test_partial_failure_keeps_items_and_source_names(monkeypatch) -> None:
-    orchestrator = make_orchestrator()
+def test_partial_failure_keeps_items_and_source_names(monkeypatch, tmp_path: Path) -> None:
+    orchestrator = make_orchestrator(tmp_path)
     kept = make_item("kept")
     orchestrator.config = SimpleNamespace(  # type: ignore[assignment]
         sources=make_sources(
@@ -119,8 +120,10 @@ def test_partial_failure_keeps_items_and_source_names(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("channel", ["webhook_notifier", "wechat_notifier"])
-def test_native_run_raises_when_every_attempted_source_failed(monkeypatch, channel) -> None:
-    orchestrator = make_orchestrator()
+def test_native_run_raises_when_every_attempted_source_failed(
+    monkeypatch, tmp_path: Path, channel
+) -> None:
+    orchestrator = make_orchestrator(tmp_path)
     orchestrator.config = SimpleNamespace(  # type: ignore[assignment]
         email=None,
         collection=SimpleNamespace(time_window_hours=24),
@@ -149,8 +152,8 @@ def test_native_run_raises_when_every_attempted_source_failed(monkeypatch, chann
     send_failure.assert_awaited_once()
 
 
-def test_native_run_treats_all_success_empty_as_no_content(monkeypatch) -> None:
-    orchestrator = make_orchestrator()
+def test_native_run_treats_all_success_empty_as_no_content(monkeypatch, tmp_path: Path) -> None:
+    orchestrator = make_orchestrator(tmp_path)
     orchestrator.config = SimpleNamespace(  # type: ignore[assignment]
         email=None,
         collection=SimpleNamespace(time_window_hours=24),
