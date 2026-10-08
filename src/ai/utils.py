@@ -9,8 +9,17 @@ def parse_json_response(response: str) -> Optional[dict]:
     """Try multiple strategies to extract a JSON object from an AI response.
 
     Returns the parsed dict, or None if all strategies fail.
+
+    Raises:
+        ValueError: The model returned no content at all. Reasoning models can
+            answer with an empty message when the response is spent on hidden
+            reasoning tokens, and that must not look like malformed JSON.
     """
+    if response is None:
+        raise ValueError("model returned no content")
     text = response.strip()
+    if not text:
+        raise ValueError("model returned an empty response")
 
     # Strategy 1: direct parse
     try:

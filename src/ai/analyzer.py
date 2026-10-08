@@ -64,11 +64,17 @@ class ContentAnalyzer:
                 try:
                     await self._analyze_item(item)
                 except Exception as e:
-                    logger.error("Error analyzing item %s: %s", item.id, e)
+                    logger.error(
+                        "Error analyzing item %s (%s): %s: %s",
+                        item.id,
+                        item.title,
+                        type(e).__name__,
+                        e,
+                    )
                     if item.processing:
                         item.processing.analysis = ContentAnalysis(
                             score=None,
-                            reason="Analysis failed",
+                            reason=f"Analysis failed: {type(e).__name__}: {e}",
                             summary=item.title,
                         )
                 if throttle_sec > 0 and index < len(items) - 1:
@@ -179,20 +185,29 @@ class ContentAnalyzer:
             if item.processing:
                 item.processing.analysis = ContentAnalysis(
                     score=None,
-                    reason="Analysis response parse failed",
+                    reason=f"Analysis response parse failed: {failure}",
                     summary=item.title,
                 )
             return
 
         if item.processing:
             item.processing.analysis = result
+        logger.debug(
+            "scored %s profile=%s score=%s",
+            item.id,
+            profile.definition.id,
+            result.score,
+        )
 
     @classmethod
     def _validate_analysis_response(
         cls,
         response: str,
     ) -> tuple[Optional[ContentAnalysis], str]:
-        parsed = cls._parse_json_response(response)
+        try:
+            parsed = cls._parse_json_response(response)
+        except ValueError as exc:
+            return None, str(exc)
         if not isinstance(parsed, dict):
             return None, "response was not a JSON object"
         try:
