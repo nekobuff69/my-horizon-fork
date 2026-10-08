@@ -576,6 +576,15 @@ class ProcessingConfig(BaseModel):
     profile_settings: Dict[str, ProfileSettingsConfig] = Field(default_factory=dict)
 
 
+class RunConfig(BaseModel):
+    """Controls per-run artifact history kept on disk."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    runs_dir: str = "runs"
+
+
 class DisplayConfig(BaseModel):
     """Controls terminal output presentation."""
 
@@ -624,6 +633,7 @@ class Config(BaseModel):
     digest: DigestConfig = Field(default_factory=DigestConfig)
     processing: ProcessingConfig = Field(default_factory=ProcessingConfig)
     display: DisplayConfig = Field(default_factory=DisplayConfig)
+    runs: RunConfig = Field(default_factory=RunConfig)
     extractors: Dict[str, ExtractorConfig] = Field(default_factory=dict)
     email: Optional[EmailConfig] = None
     webhook: Optional[WebhookConfig] = None

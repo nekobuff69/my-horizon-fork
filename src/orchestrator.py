@@ -1,6 +1,8 @@
 """Main orchestrator coordinating the entire workflow."""
 
 import asyncio
+import json
+import logging
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -34,7 +36,13 @@ from .ai.summarizer import DailySummarizer
 from .ai.enricher import ContentEnricher, EnrichmentBatchResult
 from .ai.tokens import get_usage_snapshot
 from .processing import ProfileRegistry
+from .processing.scores import format_score_distribution, score_distribution
 from .processing.tools import ToolRegistry
+from .run_recorder import FilterDiagnostics, RunRecorder
+from .run_store import RunStore
+
+
+logger = logging.getLogger(__name__)
 
 
 _TRACKING_QUERY_PARAMETERS = {
@@ -224,6 +232,10 @@ class HorizonOrchestrator:
             else None
         )
         self.last_fetch_report: Optional[FetchReport] = None
+        self.run_recorder = RunRecorder(
+            Path(storage.data_dir) / config.runs.runs_dir,
+            enabled=config.runs.enabled,
+        )
 
     async def run(self, force_hours: int = None) -> None:
         """Execute the complete workflow.
@@ -258,6 +270,22 @@ class HorizonOrchestrator:
             self.console.print(
                 f"{self.icons['fetched']} Fetched {len(all_items)} items from all sources\n"
             )
+            self.run_recorder.start(
+                {
+                    "entrypoint": "cli",
+                    "since": since.isoformat(),
+                    "fetched_count": len(all_items),
+                    "ai_model": self.config.ai.model,
+                    "ai_provider": self.config.ai.provider.value,
+                    "thresholds": {
+                        profile_id: settings.threshold
+                        for profile_id, settings in self.config.processing.profile_settings.items()
+                    },
+                }
+            )
+            if self.last_fetch_report is not None:
+                self.run_recorder.record_fetch_report(self.last_fetch_report.to_dict())
+            self.run_recorder.record_stage("raw", all_items)
 
             if self.last_fetch_report and self.last_fetch_report.all_failed:
                 raise RuntimeError(self.last_fetch_report.failure_message())
@@ -280,12 +308,21 @@ class HorizonOrchestrator:
             self.console.print(
                 f"{self.icons['ai']} Analyzed {len(analyzed_items)} items with AI\n"
             )
+            self.run_recorder.record_scores(analyzed_items)
 
             # 5. Filter, deduplicate, and balance the digest
             filtering_result = await self.select_digest_items(
                 analyzed_items,
             )
             important_items = filtering_result.items
+            self.run_recorder.record_filtering(
+                self.collect_filter_diagnostics(analyzed_items),
+                items=important_items,
+                threshold_count=filtering_result.threshold_count,
+                topic_dedup_count=filtering_result.topic_dedup_count,
+                topic_dedup_removed=filtering_result.topic_dedup_removed,
+                selected_count=len(important_items),
+            )
 
             # Show per-sub-source selection breakdown
             selected_counts: Dict[str, int] = defaultdict(int)
@@ -298,6 +335,7 @@ class HorizonOrchestrator:
 
             # 6. Search related stories + enrich with background knowledge (2nd AI pass)
             await self.enrich_items(important_items)
+            self.run_recorder.record_stage("enriched", important_items)
 
             # 7. Generate and save daily summaries for each configured language
             today = local_today_str()
@@ -307,6 +345,7 @@ class HorizonOrchestrator:
                     profile_order=self.config.digest.profile_order,
                 )
                 summary = await summarizer.generate_summary(important_items, today, len(all_items), language=lang)
+                self.run_recorder.record_summary(lang, summary)
 
                 # Save to data/summaries/
                 summary_path = self.storage.save_daily_summary(today, summary, language=lang)
@@ -850,6 +889,30 @@ class HorizonOrchestrator:
             return True
         score = item.processing.analysis.score
         return score is not None and score >= effective_threshold
+
+    def collect_filter_diagnostics(
+        self,
+        items: List[ContentItem],
+    ) -> FilterDiagnostics:
+        """Explain why each analyzed item did not survive the profile filter."""
+        diagnostics = FilterDiagnostics()
+        for item in items:
+            if self.passes_profile_filter(item):
+                continue
+            analysis = item.processing.analysis if item.processing else None
+            if analysis is None:
+                diagnostics.missing_analysis += 1
+            elif analysis.score is None:
+                diagnostics.unscored += 1
+                logger.warning(
+                    "dropped %s: no score (%s)",
+                    item.id,
+                    analysis.reason or "analysis produced no score",
+                )
+            else:
+                diagnostics.below_threshold += 1
+            diagnostics.rejected_titles.append(item.title)
+        return diagnostics
 
     def apply_balanced_digest(
         self,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+from pathlib import Path
 from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -11,6 +12,7 @@ from rich.console import Console
 
 from src.models import ContentItem, SourceType
 from src.orchestrator import FetchReport, HorizonOrchestrator, SourceFetchOutcome
+from src.run_recorder import RunRecorder
 
 
 SINCE = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -32,6 +34,7 @@ def make_orchestrator() -> HorizonOrchestrator:
     orchestrator = object.__new__(HorizonOrchestrator)
     orchestrator.console = Console(file=StringIO())
     orchestrator.last_fetch_report = None
+    orchestrator.run_recorder = RunRecorder(Path("."), enabled=False)
     orchestrator.webhook_notifier = None
     orchestrator.wechat_notifier = None
     return orchestrator
@@ -121,6 +124,8 @@ def test_native_run_raises_when_every_attempted_source_failed(monkeypatch, chann
     orchestrator.config = SimpleNamespace(  # type: ignore[assignment]
         email=None,
         collection=SimpleNamespace(time_window_hours=24),
+        ai=SimpleNamespace(model="test-model", provider=SimpleNamespace(value="openai")),
+        processing=SimpleNamespace(profile_settings={}),
     )
     orchestrator.email_manager = None
     send_failure = AsyncMock()
@@ -149,6 +154,8 @@ def test_native_run_treats_all_success_empty_as_no_content(monkeypatch) -> None:
     orchestrator.config = SimpleNamespace(  # type: ignore[assignment]
         email=None,
         collection=SimpleNamespace(time_window_hours=24),
+        ai=SimpleNamespace(model="test-model", provider=SimpleNamespace(value="openai")),
+        processing=SimpleNamespace(profile_settings={}),
     )
     orchestrator.email_manager = None
     send_failure = AsyncMock()

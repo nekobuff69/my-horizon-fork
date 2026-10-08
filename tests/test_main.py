@@ -18,7 +18,9 @@ def test_missing_custom_config_reports_requested_path(monkeypatch, tmp_path):
 
     output = []
     monkeypatch.setattr(main_module, "StorageManager", MissingConfigStorage)
-    monkeypatch.setattr(main_module, "configure_logging", lambda console, level=None: None)
+    monkeypatch.setattr(
+        main_module, "configure_logging", lambda console, level=None, log_path=None: None
+    )
     monkeypatch.setattr(
         main_module,
         "console",
@@ -50,7 +52,9 @@ def test_data_dir_and_config_flags_are_forwarded_to_storage_manager(monkeypatch,
             raise FileNotFoundError
 
     monkeypatch.setattr(main_module, "StorageManager", RecordingStorage)
-    monkeypatch.setattr(main_module, "configure_logging", lambda console, level=None: None)
+    monkeypatch.setattr(
+        main_module, "configure_logging", lambda console, level=None, log_path=None: None
+    )
     monkeypatch.setattr(main_module.console, "print", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         "sys.argv",
@@ -74,7 +78,9 @@ def test_data_dir_and_config_default_to_data_directory(monkeypatch):
             raise FileNotFoundError
 
     monkeypatch.setattr(main_module, "StorageManager", RecordingStorage)
-    monkeypatch.setattr(main_module, "configure_logging", lambda console, level=None: None)
+    monkeypatch.setattr(
+        main_module, "configure_logging", lambda console, level=None, log_path=None: None
+    )
     monkeypatch.setattr(main_module.console, "print", lambda *args, **kwargs: None)
     monkeypatch.setattr("sys.argv", ["horizon"])
 
@@ -98,7 +104,7 @@ def test_log_level_flag_is_forwarded_to_configure_logging(monkeypatch, tmp_path)
     monkeypatch.setattr(
         main_module,
         "configure_logging",
-        lambda console, level=None: logging_calls.append(level),
+        lambda console, level=None, log_path=None: logging_calls.append((level, log_path)),
     )
     monkeypatch.setattr(main_module.console, "print", lambda *args, **kwargs: None)
     monkeypatch.setattr("sys.argv", ["horizon", "--log-level", "debug"])
@@ -106,5 +112,32 @@ def test_log_level_flag_is_forwarded_to_configure_logging(monkeypatch, tmp_path)
     with pytest.raises(SystemExit):
         main_module.main()
 
-    # The first call is the pre-argparse default; the second reflects the CLI flag.
-    assert logging_calls[-1] == "DEBUG"
+    # The first call is the pre-argparse default; the second reflects the CLI flags.
+    assert logging_calls[0] == (None, None)
+    assert logging_calls[-1][0] == "DEBUG"
+    assert logging_calls[-1][1] == Path("logs/horizon.log")
+
+
+def test_log_file_flag_can_disable_file_logging(monkeypatch):
+    logging_calls = []
+
+    class RecordingStorage:
+        def __init__(self, data_dir, config_path):
+            pass
+
+        def load_config(self):
+            raise FileNotFoundError
+
+    monkeypatch.setattr(main_module, "StorageManager", RecordingStorage)
+    monkeypatch.setattr(
+        main_module,
+        "configure_logging",
+        lambda console, level=None, log_path=None: logging_calls.append(log_path),
+    )
+    monkeypatch.setattr(main_module.console, "print", lambda *args, **kwargs: None)
+    monkeypatch.setattr("sys.argv", ["horizon", "--log-file", ""])
+
+    with pytest.raises(SystemExit):
+        main_module.main()
+
+    assert logging_calls[-1] is None

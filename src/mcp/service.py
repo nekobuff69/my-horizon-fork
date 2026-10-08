@@ -28,7 +28,8 @@ from .horizon_adapter import (
     resolve_config_path,
     resolve_horizon_path,
 )
-from .run_store import RunStore
+from ..run_store import RunStore
+from ..processing.scores import score_distribution
 from ..services.webhook import WebhookNotifier
 
 
@@ -395,6 +396,7 @@ class HorizonPipelineService:
             {
                 "scored_count": len(scored_items),
                 "selected_count": len(selected),
+                "score_distribution": score_distribution(scored_items),
             },
         )
 
@@ -402,7 +404,6 @@ class HorizonPipelineService:
             "run_id": run_id,
             "scored": len(scored_items),
             "selected": len(selected),
-            "score_distribution": self._score_distribution(scored_items),
             "artifact": str((self.run_store.run_dir(run_id) / "scored_items.json").resolve()),
             "meta": meta,
         }
@@ -746,26 +747,6 @@ class HorizonPipelineService:
             base_dir=ctx.horizon_path,
         )
 
-    @staticmethod
-    def _score_distribution(items: list[Any]) -> dict[str, int]:
-        buckets = {"unscored": 0, "0-2": 0, "3-4": 0, "5-6": 0, "7-8": 0, "9-10": 0}
-        for item in items:
-            analysis = item.processing.analysis if item.processing else None
-            if not analysis or analysis.score is None:
-                buckets["unscored"] += 1
-                continue
-            score = float(analysis.score)
-            if score < 3:
-                buckets["0-2"] += 1
-            elif score < 5:
-                buckets["3-4"] += 1
-            elif score < 7:
-                buckets["5-6"] += 1
-            elif score < 9:
-                buckets["7-8"] += 1
-            else:
-                buckets["9-10"] += 1
-        return buckets
 
     async def send_webhook(
         self,

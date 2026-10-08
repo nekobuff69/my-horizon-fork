@@ -1,6 +1,4 @@
-"""Run artifact persistence for Horizon MCP."""
-
-from __future__ import annotations
+"""Run artifact persistence for Horizon pipeline runs."""
 
 import json
 import re
@@ -10,7 +8,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .._file_utils import _atomic_write_text
+from ._file_utils import _atomic_write_text
 
 
 STAGES = {

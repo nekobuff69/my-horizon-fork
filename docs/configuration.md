@@ -31,6 +31,44 @@ mkdir -p /etc/horizon
 cp data/config.example.json /etc/horizon/config.json
 ```
 
+## Run History and Logs
+
+`horizon` keeps a per-run directory of artifacts so a completed run can be
+inspected after the fact. Each run writes to
+`<data-dir>/<runs.runs_dir>/<run_id>/`:
+
+| File | Contents |
+| --- | --- |
+| `meta.json` | Model, thresholds in effect, fetch report, counts, score distribution, filter diagnostics |
+| `raw_items.json` | Every item returned by the sources |
+| `scored_items.json` | Every analyzed item, including items the threshold rejected |
+| `filtered_items.json` | Items that survived filtering and deduplication |
+| `enriched_items.json` | Selected items after the enrichment pass |
+| `summary-<lang>.md` | The rendered digest for each language |
+
+```json
+{
+  "runs": {
+    "enabled": true,
+    "runs_dir": "runs"
+  }
+}
+```
+
+Set `runs.enabled` to `false` to stop writing artifacts. `scored_items.json`
+is the file to read when tuning `threshold`: it contains the scores of rejected
+items, which the digest itself never shows.
+
+Every run also appends a verbose rotating log (5 MB per file, three backups)
+that stays at DEBUG regardless of the console level. It records the per-source
+fetch outcome, each item's profile and score, and the reason any item was
+dropped:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--log-file PATH` | `logs/horizon.log` | Verbose rotating run log; `--log-file ''` disables it |
+| `-l`, `--log-level LEVEL` | `WARNING` | Console logging level only; the file always keeps DEBUG |
+
 ## Interactive Wizard
 
 `horizon-wizard` asks about your interests and generates `data/config.json` from matched presets and, optionally, AI recommendations:

@@ -30,6 +30,10 @@
   "display": {
     "icon_style": "emoji"
   },
+  "runs": {
+    "enabled": true,
+    "runs_dir": "runs"
+  },
   "email": {
     "enabled": false,
     "smtp_server": "smtp.qq.com",

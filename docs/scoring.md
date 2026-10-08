@@ -88,6 +88,29 @@ thresholds for that operation. Analysis still produces scores when filtering is
 disabled; only score-based filtering is bypassed. Topic deduplication and digest
 limits still apply when configured.
 
+## Tuning A Threshold
+
+Every run writes `scored_items.json` under
+`<data-dir>/<runs.runs_dir>/<run_id>/`, containing all analyzed items with
+their scores, including the ones the threshold rejected. Read it before
+changing a threshold:
+
+```bash
+jq '[.[] | .processing.analysis.score] | group_by(.) | map({score: .[0], n: length})' \
+  data/runs/<run_id>/scored_items.json
+```
+
+`meta.json` carries the same information as a `score_distribution` histogram
+plus `filter_diagnostics`, which separates items rejected for scoring too low
+from items that never received a score. A non-zero `unscored` count means the
+model returned no usable analysis, not that the items were irrelevant; those
+failures are logged with their reason in the run log.
+
+If the distribution piles up at one value, the model is not using the scale
+and no threshold placement will separate the tiers well. Lower the threshold
+and let `digest.max_items` trim the digest instead: items are ranked by score,
+so a wider candidate pool keeps the ranking meaningful.
+
 Collection and balanced digest settings remain in the runtime configuration:
 
 ```json

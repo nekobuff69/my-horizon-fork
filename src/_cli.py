@@ -16,6 +16,20 @@ def add_log_level_argument(
     )
 
 
+def add_log_file_argument(
+    parser: argparse.ArgumentParser, default: str = "logs/horizon.log"
+) -> None:
+    parser.add_argument(
+        "--log-file",
+        default=default,
+        metavar="PATH",
+        help=(
+            "Write a verbose rotating run log (default: %(default)s). "
+            "Use --log-file '' to disable file logging."
+        ),
+    )
+
+
 def add_data_dir_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "-d", "--data-dir",
