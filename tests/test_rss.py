@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
-from unittest.mock import AsyncMock
-from unittest.mock import MagicMock
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 from src.models import RSSSourceConfig
@@ -144,3 +143,51 @@ def test_http_error_with_message_keeps_status_text(caplog) -> None:
     assert items == []
     assert "Gone Feed" in caplog.text
     assert "404 Not Found" in caplog.text
+
+
+def _feed_published(hours_ago: float) -> str:
+    """Build a one-item feed dated relative to now."""
+    published = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
+    return _FEED.replace(
+        "Fri, 24 Apr 2026 12:00:00 GMT",
+        published.strftime("%a, %d %b %Y %H:%M:%S GMT"),
+    )
+
+
+def test_source_window_hours_admits_items_older_than_the_global_window() -> None:
+    """A slow feed must still contribute inside a daily run."""
+    client = _make_feed_client(_feed_published(hours_ago=72))
+    source = RSSSourceConfig(
+        name="Weekly", url="https://example.com/feed.xml", window_hours=168
+    )
+    scraper = RSSScraper([source], client)
+
+    items = asyncio.run(scraper.fetch(datetime.now(timezone.utc)))
+
+    assert len(items) == 1
+
+
+def test_global_window_still_excludes_old_items_without_an_override() -> None:
+    client = _make_feed_client(_feed_published(hours_ago=72))
+    source = RSSSourceConfig(name="Daily", url="https://example.com/feed.xml")
+    scraper = RSSScraper([source], client)
+
+    items = asyncio.run(scraper.fetch(datetime.now(timezone.utc)))
+
+    assert items == []
+
+
+def test_source_window_cannot_narrow_below_the_global_window() -> None:
+    """A narrower window_hours must not drop items the global window keeps."""
+    client = _make_feed_client(_feed_published(hours_ago=1))
+    source = RSSSourceConfig(
+        name="Pinned", url="https://example.com/feed.xml", window_hours=1
+    )
+    scraper = RSSScraper([source], client)
+
+    items = asyncio.run(
+        scraper.fetch(datetime.now(timezone.utc) - timedelta(hours=24))
+    )
+
+    assert len(items) == 1
+

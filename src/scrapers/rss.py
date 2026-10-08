@@ -5,7 +5,7 @@ import hashlib
 import logging
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from email.utils import parsedate_to_datetime
 import httpx
@@ -41,22 +41,41 @@ class RSSScraper(BaseScraper):
         """Fetch RSS feed items.
 
         Args:
-            since: Only fetch items published after this time
+            since: Only fetch items published after this time, unless the source
+                sets its own wider ``window_hours``
 
         Returns:
             List[ContentItem]: Fetched content items
         """
         items = []
         sources = self.config["sources"]
+        now = datetime.now(timezone.utc)
 
         for source in sources:
             if not source.enabled:
                 continue
 
-            feed_items = await self._fetch_feed(source, since)
+            feed_since = self._source_since(source, since, now)
+            feed_items = await self._fetch_feed(source, feed_since)
             items.extend(feed_items)
 
         return items
+
+    @staticmethod
+    def _source_since(
+        source: RSSSourceConfig, since: datetime, now: datetime
+    ) -> datetime:
+        """Return the earliest publication time to keep for one feed.
+
+        A feed may widen the shared window when its publishing cadence is
+        slower than the global one: weeklies and monthlies would otherwise
+        contribute nothing to a daily run. Widening is one-sided, so a source
+        can never narrow below the global window.
+        """
+        if source.window_hours is None:
+            return since
+        extended = now - timedelta(hours=source.window_hours)
+        return min(since, extended)
 
     async def _fetch_feed(
         self, source: RSSSourceConfig, since: datetime

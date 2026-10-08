@@ -434,6 +434,34 @@ for validation and fallback rules.
 }
 ```
 
+`collection.time_window_hours` applies to every source. A feed that publishes
+slower than that cadence can widen the window for itself:
+
+```json
+{
+  "sources": {
+    "rss": [
+      {
+        "name": "Weekly Newsletter",
+        "url": "https://example.com/feed.xml",
+        "window_hours": 168
+      }
+    ]
+  }
+}
+```
+
+`window_hours` only widens: the effective window is the wider of the global
+window and this value, so a feed can never be narrowed below the global
+setting. Omit it to inherit.
+
+Set it from the feed's real cadence, not from how stale it currently looks. A
+weekly feed at `168` is re-fetched on seven consecutive daily runs, and
+Horizon does not remember which URLs it has already published, so each of those
+runs re-analyzes the same item. Widening a monthly feed far enough to catch its
+last post means dozens of repeats. Check a feed's recent dates before choosing
+a value.
+
 ### Reddit
 
 Reddit scraping is free and does not require API keys. Subreddit posts and comments prefer `old.reddit.com`; JSON and RSS endpoints are used as fallbacks when needed.
