@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 
+import httpx
 from src.models import RSSSourceConfig
 from src.scrapers.rss import RSSScraper
 
@@ -107,3 +108,39 @@ def test_unknown_extractor_name_ignored() -> None:
 
     assert len(items) == 1
     assert items[0].content == "Short summary from feed."
+
+
+def test_http_error_without_message_still_names_the_failure(caplog) -> None:
+    """Network errors that stringify to '' must still identify themselves in logs."""
+    client = AsyncMock()
+    client.get.side_effect = httpx.ConnectError("")
+    source = RSSSourceConfig(name="Broken Feed", url="https://example.com/feed.xml")
+    scraper = RSSScraper([source], client)
+
+    with caplog.at_level("WARNING", logger="src.scrapers.rss"):
+        items = asyncio.run(scraper.fetch(_SINCE))
+
+    assert items == []
+    assert "ConnectError" in caplog.text
+    assert "Broken Feed" in caplog.text
+
+
+def test_http_error_with_message_keeps_status_text(caplog) -> None:
+    """A 404 must surface the status text, not just the class name."""
+    response = MagicMock()
+    response.raise_for_status.side_effect = httpx.HTTPStatusError(
+        "Client error '404 Not Found' for url 'https://example.com/feed.xml'",
+        request=httpx.Request("GET", "https://example.com/feed.xml"),
+        response=httpx.Response(404),
+    )
+    client = AsyncMock()
+    client.get.return_value = response
+    source = RSSSourceConfig(name="Gone Feed", url="https://example.com/feed.xml")
+    scraper = RSSScraper([source], client)
+
+    with caplog.at_level("WARNING", logger="src.scrapers.rss"):
+        items = asyncio.run(scraper.fetch(_SINCE))
+
+    assert items == []
+    assert "Gone Feed" in caplog.text
+    assert "404 Not Found" in caplog.text

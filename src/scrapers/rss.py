@@ -11,7 +11,7 @@ from email.utils import parsedate_to_datetime
 import httpx
 import feedparser
 
-from .base import BaseScraper
+from .base import BaseScraper, describe_error
 from ..extractors import ExtractorRegistry
 from ..models import ContentItem, SourceType, RSSSourceConfig
 
@@ -130,9 +130,13 @@ class RSSScraper(BaseScraper):
                 items.append(item)
 
         except httpx.HTTPError as e:
-            logger.warning("Error fetching RSS feed %s: %s", source.name, e)
+            logger.warning(
+                "Error fetching RSS feed %s: %s", source.name, describe_error(e)
+            )
         except Exception as e:
-            logger.warning("Error parsing RSS feed %s: %s", source.name, e)
+            logger.warning(
+                "Error parsing RSS feed %s: %s", source.name, describe_error(e)
+            )
 
         return items
 

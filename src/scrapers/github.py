@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import List, Optional
 import httpx
 
-from .base import BaseScraper
+from .base import BaseScraper, describe_error
 from ..models import ContentItem, SourceType, GitHubSourceConfig
 
 logger = logging.getLogger(__name__)
@@ -108,7 +108,11 @@ class GitHubScraper(BaseScraper):
                     items.append(item)
 
         except httpx.HTTPError as e:
-            logger.warning("Error fetching GitHub events for %s: %s", source.username, e)
+            logger.warning(
+                "Error fetching GitHub events for %s: %s",
+                source.username,
+                describe_error(e),
+            )
 
         return items
 
@@ -219,6 +223,11 @@ class GitHubScraper(BaseScraper):
                 items.append(item)
 
         except httpx.HTTPError as e:
-            logger.warning("Error fetching releases for %s/%s: %s", owner, repo, e)
+            logger.warning(
+                "Error fetching releases for %s/%s: %s",
+                owner,
+                repo,
+                describe_error(e),
+            )
 
         return items
