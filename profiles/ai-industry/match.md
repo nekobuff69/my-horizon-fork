@@ -8,6 +8,7 @@ Route here when the item's primary value is about:
 - Venture capital and significant funding: rounds >$50M, major corporate investments, IPOs, acquisitions that signal strategic shifts. Not routine seed rounds.
 - Corporate strategy: leadership changes, market positioning, partnerships, pricing changes that reshape the competitive landscape
 - Infrastructure and compute: data center builds, chip supply, energy constraints that affect the AI supply chain
+- Enterprise AI governance and compliance: risk-management frameworks, audit and control standards, liability regimes, and vendor safety-governance practice that shapes how companies ship and document AI (not incidents or exploits — those are → ai-security)
 
 Do NOT route here for:
 - AI security incidents or safety failures (→ ai-security)
