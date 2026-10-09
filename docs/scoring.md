@@ -111,6 +111,29 @@ and no threshold placement will separate the tiers well. Lower the threshold
 and let `digest.max_items` trim the digest instead: items are ranked by score,
 so a wider candidate pool keeps the ranking meaningful.
 
+## When Analysis Fails Entirely
+
+If no item receives a score, Horizon stops before filtering and writes no
+digest. That state means the model or endpoint is broken, not that the day was
+quiet, and an empty digest is indistinguishable from a genuinely slow news day
+once it reaches a reader. The run instead fails with an error naming the model,
+and `meta.json` records:
+
+```json
+{
+  "status": "analysis_failed",
+  "analysis_failure": {
+    "model": "example-model",
+    "attempted": 56,
+    "first_failure": "Analysis failed: BadRequestError..."
+  }
+}
+```
+
+A *partial* failure is not fatal: if at least one item scored, the digest is
+still published and `filter_diagnostics.unscored` reports the rest. Check that
+count when a digest looks thinner than expected.
+
 Collection and balanced digest settings remain in the runtime configuration:
 
 ```json

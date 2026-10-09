@@ -71,6 +71,25 @@ class RunRecorder:
             or "no sources reported",
         )
 
+    def record_analysis_failure(
+        self, *, model: str, attempted: int, first_failure: str
+    ) -> None:
+        """Record that no item could be analyzed, so the run stopped."""
+        run_id = self._require_run()
+        if run_id is None:
+            return
+        self._store.update_meta(
+            run_id,
+            {
+                "status": "analysis_failed",
+                "analysis_failure": {
+                    "model": model,
+                    "attempted": attempted,
+                    "first_failure": first_failure,
+                },
+            },
+        )
+
     def _require_run(self) -> str | None:
         if self._store is None or self.run_id is None:
             return None

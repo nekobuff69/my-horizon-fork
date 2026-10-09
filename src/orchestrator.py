@@ -318,6 +318,8 @@ class HorizonOrchestrator:
             )
             self.run_recorder.record_scores(analyzed_items)
 
+            self.raise_on_analysis_failure(analyzed_items)
+
             # 5. Filter, deduplicate, and balance the digest
             filtering_result = await self.select_digest_items(
                 analyzed_items,
@@ -960,6 +962,48 @@ class HorizonOrchestrator:
                 diagnostics.below_threshold += 1
             diagnostics.rejected_titles.append(item.title)
         return diagnostics
+
+    def raise_on_analysis_failure(self, items: List[ContentItem]) -> None:
+        """Abort when no item produced a score.
+
+        Every item failing means the model or the endpoint is broken, not that
+        the day was quiet. Continuing would analyze and enrich nothing, then
+        publish an empty digest that reads like a normal quiet day. A partial
+        failure is left alone: some items scored, so the digest is still
+        meaningful and filter_diagnostics reports the rest.
+        """
+        if not items:
+            return
+        scored = sum(
+            1
+            for item in items
+            if item.processing
+            and item.processing.analysis
+            and item.processing.analysis.score is not None
+        )
+        if scored:
+            return
+
+        first_failure = next(
+            (
+                item.processing.analysis.reason
+                for item in items
+                if item.processing and item.processing.analysis
+            ),
+            "no analysis recorded",
+        )
+        message = (
+            f"All {len(items)} items failed analysis "
+            f"(model={self.config.ai.model}); no digest was written. "
+            f"First failure: {first_failure}"
+        )
+        logger.error(message)
+        self.run_recorder.record_analysis_failure(
+            model=self.config.ai.model,
+            attempted=len(items),
+            first_failure=first_failure,
+        )
+        raise RuntimeError(message)
 
     def apply_balanced_digest(
         self,
