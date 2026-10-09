@@ -37,6 +37,10 @@ logger = logging.getLogger(__name__)
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
+# The first attempt is greedy for reproducibility; a retry samples slightly so
+# it does not reproduce the same malformed contract violation.
+RETRY_TEMPERATURE = 0.3
+
 class ToolRequest(BaseModel):
     block_id: str
     tool: str
@@ -171,7 +175,10 @@ class ContentEnricher:
             request: dict[str, Any] = {
                 "system": system,
                 "user": user,
-                "temperature": 0,
+                # A greedy retry can reproduce the same malformed output
+                # against a non-deterministic backend, so the second attempt
+                # samples slightly instead of repeating the first.
+                "temperature": 0 if attempt == 0 else RETRY_TEMPERATURE,
             }
             response = await self._complete(**request)
             parsed = parse_json_response(response)
@@ -295,12 +302,24 @@ class ContentEnricher:
         if not any(allowed.values()):
             return []
 
-        plan = await self._complete_model(
-            ToolPlan,
-            system=tool_planning_prompt(profile.definition.enrichment.blocks),
-            user=item_context(item, profile, include_content=True),
-            error_message="Invalid enrichment tool plan",
-        )
+        try:
+            plan = await self._complete_model(
+                ToolPlan,
+                system=tool_planning_prompt(profile.definition.enrichment.blocks),
+                user=item_context(item, profile, include_content=True),
+                error_message="Invalid enrichment tool plan",
+            )
+        except ValueError as exc:
+            # Tool use is an optimization, not a requirement: the item still
+            # has its source content and analysis. Losing every block because
+            # the model emitted one malformed plan is a worse outcome than a
+            # thinner background section.
+            logger.warning(
+                "Tool planning failed for %s; enriching from source content only: %s",
+                item.id,
+                exc,
+            )
+            return []
 
         results = []
         seen = set()

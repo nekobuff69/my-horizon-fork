@@ -287,6 +287,12 @@ blocks with tools, the prompt asks the model to use a tool unless the source
 already provides enough evidence. A search is not guaranteed; tool failures do
 not make a required block optional.
 
+If the model returns a tool plan that fails validation twice, Horizon logs a
+warning and continues without tool results rather than discarding the item.
+The blocks are then written from the source content alone, with every
+`source_refs` list empty. A malformed plan costs external context for one
+item; it does not remove the item from the digest.
+
 Search-backed statements cite tool results through source references. Horizon
 rejects references that were not returned by a tool call.
 
