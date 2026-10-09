@@ -513,12 +513,36 @@ class ContentEnricher:
             seen.add(block.id)
             if not block.title.strip() or not block.content.strip():
                 raise ValueError(f"Artifact block {block.id} cannot be empty")
+            request_ids = {
+                result.request_id
+                for result in tool_results
+                if result.block_id == block.id
+            }
             block_source_ids = {
                 f"{result.request_id}-{index}"
                 for result in tool_results
                 if result.block_id == block.id
                 for index, _ in enumerate(result.results, start=1)
             }
+            # A request whose search timed out returns no results, so it has no
+            # citable IDs and the model may still cite one it was shown. Drop
+            # those refs and keep the block; a ref to a request that was never
+            # made is a real hallucination and still fails.
+            dropped = {
+                ref
+                for ref in set(block.source_refs) - block_source_ids
+                if ref.rsplit("-", 1)[0] in request_ids
+            }
+            if dropped:
+                logger.warning(
+                    "Block %s cited %d source(s) from a search that returned "
+                    "nothing; dropping the citation and keeping the block",
+                    block.id,
+                    len(dropped),
+                )
+                block.source_refs = [
+                    ref for ref in block.source_refs if ref not in dropped
+                ]
             unknown_refs = set(block.source_refs) - block_source_ids
             if unknown_refs:
                 raise ValueError(

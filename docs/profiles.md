@@ -296,6 +296,11 @@ item; it does not remove the item from the digest.
 Search-backed statements cite tool results through source references. Horizon
 rejects references that were not returned by a tool call.
 
+When a search returns nothing — a timeout, an empty result set — the request
+has no citable IDs. A citation to that request is dropped with a warning and the
+block is kept; only a citation to a request Horizon never made fails validation.
+A slow search therefore costs external context for one block, not the item.
+
 ### Historical news search
 
 `history_search` reads the existing `horizon-YYYY-MM-DD*.md` files under your

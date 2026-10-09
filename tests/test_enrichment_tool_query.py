@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from src.ai.enricher import ContentEnricher
 from src.models import (
     ClassificationResult,
@@ -235,3 +237,59 @@ def test_retry_samples_instead_of_repeating_the_greedy_attempt():
 
     assert requests[0]["temperature"] == 0
     assert requests[1]["temperature"] > 0
+
+
+def _block(block_id: str, content: str, refs: list[str]):
+    from src.models import ContentBlock
+
+    return ContentBlock(
+        id=block_id,
+        type="section",
+        title="T",
+        content=content,
+        source_refs=list(refs),
+    )
+
+
+def test_citation_to_an_empty_search_result_keeps_the_block(caplog):
+    """A search that returned nothing must not cost the block it fed."""
+    from src.processing.tools import ToolResult
+
+    blocks = [_block("summary", "Body.", []), _block("background", "Ctx.", ["tool-1-1"])]
+    results = [ToolResult("tool-1", "background", "web_search", [])]
+
+    with caplog.at_level("WARNING", logger="src.ai.enricher"):
+        ContentEnricher._validate_blocks(blocks, PROFILES.get("ai-industry"), results)
+
+    assert [b.id for b in blocks] == ["summary", "background"]
+    assert blocks[1].source_refs == []
+    assert "search that returned nothing" in caplog.text
+
+
+def test_citation_to_a_request_that_never_happened_still_fails():
+    """A ref to a request Horizon never made is a real hallucination."""
+    from src.processing.tools import ToolResult
+
+    blocks = [_block("summary", "Body.", []), _block("background", "Ctx.", ["tool-9-1"])]
+    results = [ToolResult("tool-1", "background", "web_search", [])]
+
+    with pytest.raises(ValueError, match="unknown source refs"):
+        ContentEnricher._validate_blocks(blocks, PROFILES.get("ai-industry"), results)
+
+
+def test_citation_to_a_real_result_is_preserved():
+    from src.processing.tools import ToolResult
+
+    blocks = [_block("summary", "Body.", []), _block("background", "Ctx.", ["tool-1-1"])]
+    results = [
+        ToolResult(
+            "tool-1",
+            "background",
+            "web_search",
+            [{"title": "t", "url": "https://docs.example.com/x", "snippet": "s"}],
+        )
+    ]
+
+    ContentEnricher._validate_blocks(blocks, PROFILES.get("ai-industry"), results)
+
+    assert blocks[1].source_refs == ["tool-1-1"]
