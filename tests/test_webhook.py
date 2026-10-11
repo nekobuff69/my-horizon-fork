@@ -38,6 +38,23 @@ _TEST_URL_ENV = "TEST_WEBHOOK_URL"
 _TEST_URL = "https://example.com/webhook"
 
 
+@pytest.fixture(autouse=True)
+def _stub_dns_resolution():
+    """Keep webhook tests off the ambient resolver.
+
+    ``safe_request`` validates every URL through ``_resolve_hostname`` before
+    the mocked ``httpx`` client is touched. A proxy or VPN that answers with a
+    placeholder address would otherwise reject the fixture URL and fail tests
+    that are about request construction, not SSRF. The guard itself is covered
+    in test_url_security.py.
+    """
+    with patch(
+        "src.url_security._resolve_hostname",
+        new=AsyncMock(return_value={"93.184.216.34"}),
+    ):
+        yield
+
+
 # ── Template variable replacement ──
 
 

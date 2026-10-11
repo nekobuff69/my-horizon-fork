@@ -48,6 +48,11 @@ try:
 except ImportError:
     _search_client = DDGS
 
+# ddgs defaults to 5s, which is not enough for an engine that has to round-trip
+# through a proxy. A timed-out search returns no results, so the enrichment
+# block is written without external context.
+SEARCH_TIMEOUT_SECONDS = 20
+
 
 @dataclass(frozen=True)
 class ToolResult:
@@ -65,7 +70,11 @@ class WebSearchTool:
         if not isinstance(query, str) or not query.strip():
             raise ValueError("web_search requires a non-empty query")
         try:
-            raw = await asyncio.to_thread(_search_client().text, query.strip(), max_results=3)
+            raw = await asyncio.to_thread(
+                _search_client(timeout=SEARCH_TIMEOUT_SECONDS).text,
+                query.strip(),
+                max_results=3,
+            )
         except Exception as exc:
             logger.warning("web_search failed for %r: %s", query, exc)
             return []
