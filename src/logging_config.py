@@ -38,9 +38,13 @@ def configure_logging(
     rotating file so a completed run can be inspected afterwards.
     """
     console_level = _resolve_level(level)
+    # The console inherits the same DEBUG pass-through as the file, so it needs
+    # the same filter; otherwise -l DEBUG floods the terminal with the HTTP
+    # clients' per-request records.
     handlers: list[logging.Handler] = [
         RichHandler(console=console, show_path=False, level=console_level)
     ]
+    handlers[0].addFilter(ApplicationOnlyFilter())
     file_level: int | None = None
 
     if log_path is not None:
