@@ -470,3 +470,84 @@ def test_generate_summary_preserves_normal_http_links():
     assert "[Important Item 1](https://example.com/items/1)" in result
     assert "[Discussion](https://example.com/discuss?id=1#comments)" in result
     assert 'href="https://docs.example.com/path?q=one&amp;lang=en"' in result
+
+
+def test_generate_summary_strips_inline_tool_ref_markers_from_blocks():
+    """The enrichment model's scratch citations must not reach the digest.
+
+    ``source_refs`` carries those IDs structurally and drives the References
+    list, so the inline copies are noise that ``_escape_markdown`` would
+    otherwise render as literal "[tool-1-1]" text.
+    """
+    item = _make_item(1)
+    item.processing.artifacts["en"] = ContentArtifact(
+        language="en",
+        title="Important Item 1",
+        blocks=[
+            ContentBlock(
+                id="summary",
+                title="Summary",
+                content="Primary explanation [tool-1-1][tool-1-2].",
+                primary=True,
+            ),
+            ContentBlock(
+                id="background",
+                title="Background",
+                content="Supporting context (tool-2-1).",
+            ),
+            ContentBlock(
+                id="impact",
+                title="Impact",
+                content="Strategic significance. (Source: tool-3-1, tool-3-2)",
+            ),
+        ],
+    )
+
+    result = _run_async(
+        DailySummarizer().generate_summary(
+            [item],
+            date="2026-04-25",
+            total_fetched=1,
+            language="en",
+        )
+    )
+
+    assert "tool-1-1" not in result
+    assert "tool-2-1" not in result
+    assert "tool-3-1" not in result
+    assert "Primary explanation." in result
+    assert "**「Background」** Supporting context." in result
+    assert "**「Impact」** Strategic significance." in result
+
+
+def test_generate_summary_leaves_prose_that_merely_mentions_tool_refs_alone():
+    """Stripping is scoped to citation syntax, not to the substring 'tool-'."""
+    item = _make_item(1)
+    item.processing.artifacts["en"] = ContentArtifact(
+        language="en",
+        title="Important Item 1",
+        blocks=[
+            ContentBlock(
+                id="summary",
+                title="Summary",
+                content=(
+                    "The build tool-1 pipeline ships monthly releases; "
+                    "see tooling notes (Source: handbook)."
+                ),
+                primary=True,
+            )
+        ],
+    )
+
+    result = _run_async(
+        DailySummarizer().generate_summary(
+            [item],
+            date="2026-04-25",
+            total_fetched=1,
+            language="en",
+        )
+    )
+
+    assert "The build tool-1 pipeline ships monthly releases" in result
+    # parens are escaped by _escape_markdown; the text itself must survive
+    assert r"\(Source: handbook\)" in result

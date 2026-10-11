@@ -48,6 +48,26 @@ def _pangu(text: str) -> str:
     return text
 
 
+_TOOL_REF = r"tool-\d+-\d+"
+# The enrichment model cites tool results three ways: chained bracket markers
+# ("[tool-1-1][tool-1-2]"), a bare parenthetical ("(tool-1-2)"), and a labelled
+# list ("(Source: tool-1-2, tool-1-3)"). All three are scratch notation.
+_TOOL_REF_MARKER = re.compile(
+    rf"\s*\(Source:\s*{_TOOL_REF}(?:\s*,\s*{_TOOL_REF})*\s*\)"
+    rf"|\s*[\[(]\s*{_TOOL_REF}(?:\s*[\],]\s*{_TOOL_REF})*\s*[\])]"
+)
+
+
+def _strip_tool_ref_markers(text: str) -> str:
+    """Drop the enrichment model's inline tool-result scratch references.
+
+    The prompt asks the model to cite tool results as ``[tool-N-M]``. Those IDs
+    are carried structurally in ``source_refs`` and rendered as the References
+    list, so the inline copies survive ``_escape_markdown`` as literal noise.
+    """
+    return _TOOL_REF_MARKER.sub("", text)
+
+
 LABELS = {
     "en": {
         "header": "Horizon Daily",
@@ -383,7 +403,9 @@ class DailySummarizer:
 
         summary = _escape_markdown(summary)
         primary_content = (
-            _escape_markdown(primary_block.content) if primary_block else ""
+            _escape_markdown(_strip_tool_ref_markers(primary_block.content))
+            if primary_block
+            else ""
         )
 
         if language == "zh":
@@ -438,7 +460,9 @@ class DailySummarizer:
                 if block.primary:
                     continue
                 block_title = _escape_markdown(block.title)
-                block_content = _escape_markdown(block.content)
+                block_content = _escape_markdown(
+                    _strip_tool_ref_markers(block.content)
+                )
                 if language == "zh":
                     block_title = _pangu(block_title)
                     block_content = _pangu(block_content)
