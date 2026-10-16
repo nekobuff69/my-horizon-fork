@@ -360,3 +360,157 @@ def test_run_balances_after_twitter_reanalysis(tmp_path, monkeypatch) -> None:
     asyncio.run(orchestrator.run())
 
     assert enriched_ids == ["second"]
+
+
+def make_profile_item(
+    item_id: str, score: float | None, profile: str = "tech-news"
+) -> ContentItem:
+    item = make_item(item_id, score if score is not None else 0.0, None)
+    item.profile = profile
+    item.processing.classification.profile = profile
+    if score is None:
+        item.processing.analysis = ContentAnalysis(
+            score=None, reason="analysis produced no score", summary=item_id
+        )
+    return item
+
+
+def make_fill_orchestrator(
+    settings: dict[str, ProfileSettingsConfig], digest: DigestConfig
+) -> HorizonOrchestrator:
+    orchestrator = HorizonOrchestrator.__new__(HorizonOrchestrator)
+    orchestrator.config = SimpleNamespace(
+        digest=digest,
+        processing=ProcessingConfig(profile_settings=settings),
+    )
+    orchestrator.console = Console(record=True)
+    return orchestrator
+
+
+def test_near_miss_fill_ranks_by_score_and_respects_floor() -> None:
+    orchestrator = make_fill_orchestrator(
+        {"tech-news": ProfileSettingsConfig(threshold=7.0, near_miss_floor=5.0)},
+        DigestConfig(max_items=3),
+    )
+    survivor = make_profile_item("survivor", 9.0)
+    pool = [
+        survivor,
+        make_profile_item("near-6.5", 6.5),
+        make_profile_item("near-5.0", 5.0),
+        make_profile_item("below-floor", 4.9),
+        make_profile_item("noise", 1.0),
+    ]
+
+    fill = orchestrator.select_near_miss_items([survivor], pool)
+
+    assert [item.id for item in fill] == ["near-6.5", "near-5.0"]
+
+
+def test_near_miss_fill_needs_capacity_and_a_configured_floor() -> None:
+    item = make_profile_item("near", 6.0)
+    no_floor = make_fill_orchestrator(
+        {"tech-news": ProfileSettingsConfig(threshold=7.0)},
+        DigestConfig(max_items=3),
+    )
+    no_cap = make_fill_orchestrator(
+        {"tech-news": ProfileSettingsConfig(threshold=7.0, near_miss_floor=5.0)},
+        DigestConfig(),
+    )
+    full = make_fill_orchestrator(
+        {"tech-news": ProfileSettingsConfig(threshold=7.0, near_miss_floor=5.0)},
+        DigestConfig(max_items=1),
+    )
+
+    assert no_floor.select_near_miss_items([], [item]) == []
+    assert no_cap.select_near_miss_items([], [item]) == []
+    assert full.select_near_miss_items([make_profile_item("survivor", 9.0)], [item]) == []
+
+
+def test_near_miss_fill_skips_unscored_and_selected_duplicates() -> None:
+    orchestrator = make_fill_orchestrator(
+        {"tech-news": ProfileSettingsConfig(threshold=7.0, near_miss_floor=5.0)},
+        DigestConfig(max_items=5),
+    )
+    survivor = make_profile_item("survivor", 9.0)
+    unscored = make_profile_item("unscored", None)
+    same_url = make_profile_item("same-url", 6.0)
+    same_url.url = survivor.url
+    same_title = make_profile_item("same-title", 6.0)
+    same_title.title = survivor.title
+    distinct = make_profile_item("distinct", 6.0)
+
+    fill = orchestrator.select_near_miss_items(
+        [survivor], [survivor, unscored, same_url, same_title, distinct]
+    )
+
+    assert [item.id for item in fill] == ["distinct"]
+
+
+def test_near_miss_fill_only_admits_items_that_reach_the_digest(monkeypatch) -> None:
+    orchestrator = make_fill_orchestrator(
+        {"tech-news": ProfileSettingsConfig(threshold=7.0, near_miss_floor=5.0)},
+        DigestConfig(max_items=2),
+    )
+    items = [
+        make_profile_item("survivor", 9.0),
+        make_profile_item("near-6.0", 6.0),
+        make_profile_item("near-5.5", 5.5),
+    ]
+
+    async def no_discussion_expansion(input_items):  # type: ignore[no-untyped-def]
+        return None
+
+    monkeypatch.setattr(orchestrator, "_expand_twitter_discussion", no_discussion_expansion)
+
+    result = asyncio.run(
+        orchestrator.select_digest_items(items, topic_dedup=False, log=False)
+    )
+
+    assert [item.id for item in result.items] == ["survivor", "near-6.0"]
+    assert [item.id for item in result.near_miss_items] == ["near-6.0"]
+
+
+def test_near_miss_fill_reports_nothing_when_balance_trims_it(monkeypatch) -> None:
+    orchestrator = make_fill_orchestrator(
+        {"tech-news": ProfileSettingsConfig(threshold=7.0, near_miss_floor=5.0)},
+        DigestConfig(max_items=1),
+    )
+    items = [make_profile_item("survivor", 9.0), make_profile_item("near-6.0", 6.0)]
+
+    async def no_discussion_expansion(input_items):  # type: ignore[no-untyped-def]
+        return None
+
+    monkeypatch.setattr(orchestrator, "_expand_twitter_discussion", no_discussion_expansion)
+
+    result = asyncio.run(
+        orchestrator.select_digest_items(items, topic_dedup=False, log=False)
+    )
+
+    assert [item.id for item in result.items] == ["survivor"]
+    assert result.near_miss_items == []
+
+
+def test_diagnostics_separate_near_miss_admissions_from_rejects() -> None:
+    orchestrator = make_fill_orchestrator(
+        {"tech-news": ProfileSettingsConfig(threshold=7.0, near_miss_floor=5.0)},
+        DigestConfig(max_items=5),
+    )
+    admitted = make_profile_item("admitted", 6.0)
+    rejected = make_profile_item("rejected", 4.0)
+    survivor = make_profile_item("survivor", 9.0)
+
+    diagnostics = orchestrator.collect_filter_diagnostics(
+        [survivor, admitted, rejected], near_miss_ids=frozenset({"admitted"})
+    )
+
+    assert diagnostics.near_miss_admitted == 1
+    assert diagnostics.near_miss_titles == ["admitted"]
+    assert diagnostics.below_threshold == 1
+    assert diagnostics.rejected_titles == ["rejected"]
+
+
+def test_near_miss_floor_must_sit_below_threshold() -> None:
+    with pytest.raises(ValidationError):
+        ProfileSettingsConfig(threshold=5.0, near_miss_floor=5.0)
+
+    assert ProfileSettingsConfig(threshold=5.0, near_miss_floor=4.0).near_miss_floor == 4.0

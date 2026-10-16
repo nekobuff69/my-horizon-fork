@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from enum import Enum
 import re
 from typing import Annotated, Literal, Optional, List, Dict, Any, NamedTuple, Union
-from pydantic import BaseModel, ConfigDict, HttpUrl, Field, field_validator
+from pydantic import BaseModel, ConfigDict, HttpUrl, Field, field_validator, model_validator
 
 
 class SourceType(str, Enum):
@@ -564,7 +564,21 @@ class ProfileSettingsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     threshold: Optional[float] = Field(default=None, ge=0, le=10)
+    near_miss_floor: Optional[float] = Field(default=None, ge=0, le=10)
     topic_dedup: bool = True
+
+    @model_validator(mode="after")
+    def validate_near_miss_floor(self) -> "ProfileSettingsConfig":
+        if (
+            self.near_miss_floor is not None
+            and self.threshold is not None
+            and self.near_miss_floor >= self.threshold
+        ):
+            raise ValueError(
+                "near_miss_floor must be below threshold; items at or above the "
+                "threshold are already selected"
+            )
+        return self
 
 
 class ProcessingConfig(BaseModel):

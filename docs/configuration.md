@@ -149,6 +149,7 @@ automatic matching cannot select a profile:
       },
       "tech-blog": {
         "threshold": 4.0,
+        "near_miss_floor": 3.0,
         "topic_dedup": false
       }
     }
@@ -161,6 +162,11 @@ automatic matching cannot select a profile:
 - `profile_settings`: User preferences keyed by profile ID. `threshold` accepts
   `0` through `10` or `null` for no score filter; `topic_dedup` defaults to
   `true`. Unknown profile IDs are rejected when Horizon starts.
+- `profile_settings.<id>.near_miss_floor`: Optional `0`–`10` score. When set and
+  below `threshold`, rejected items at or above the floor can fill digest
+  capacity left unused by the threshold, highest score first. Leave it unset to
+  keep the digest strictly threshold-only. A floor at or above `threshold` is
+  rejected at startup, because those items are already selected.
 
 Each profile owns its matching, analysis, and enrichment behavior. Runtime
 filtering preferences stay in the main JSON configuration. See [Processing
@@ -477,11 +483,38 @@ window and this value, so a feed can never be narrowed below the global
 setting. Omit it to inherit.
 
 Set it from the feed's real cadence, not from how stale it currently looks. A
-weekly feed at `168` is re-fetched on seven consecutive daily runs, and
-Horizon does not remember which URLs it has already published, so each of those
-runs re-analyzes the same item. Widening a monthly feed far enough to catch its
-last post means dozens of repeats. Check a feed's recent dates before choosing
-a value.
+weekly feed at `168` returns the same article on consecutive daily runs until
+the run that publishes it, and the published-URL record described above skips it
+from then on. Widening a monthly feed far enough to catch its last post means
+repeated fetches until that post either publishes or ages out. Check a feed's
+recent dates before choosing a value.
+
+A feed that ships only a teaser leaves the analysis stage judging a headline.
+Point such a source at a named extractor to replace the excerpt with the article
+text; the feed excerpt stays the fallback when extraction fails:
+
+```json
+{
+  "extractors": {
+    "full-text": {"type": "trafilatura", "favor_precision": true}
+  },
+  "sources": {
+    "rss": [
+      {
+        "name": "Analysis Newsletter",
+        "url": "https://example.com/feed.xml",
+        "content_extractor": "full-text"
+      }
+    ]
+  }
+}
+```
+
+Enable it where the feed text is thin — newsletters and analysis blogs that put
+one sentence in the feed. Feeds that already carry full article text gain
+nothing, and publishers that block automated fetches (a 403 or 405 for the
+article URL) fall back to the excerpt. See
+[Content Extractors](extractors.md) for extractor types and settings.
 
 ### Reddit
 

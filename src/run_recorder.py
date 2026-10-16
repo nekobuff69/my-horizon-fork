@@ -28,14 +28,18 @@ class FilterDiagnostics:
     below_threshold: int = 0
     unscored: int = 0
     missing_analysis: int = 0
+    near_miss_admitted: int = 0
     rejected_titles: list[str] = field(default_factory=list)
+    near_miss_titles: list[str] = field(default_factory=list)
 
     def as_dict(self, limit: int = 20) -> dict[str, Any]:
         return {
             "below_threshold": self.below_threshold,
             "unscored": self.unscored,
             "missing_analysis": self.missing_analysis,
+            "near_miss_admitted": self.near_miss_admitted,
             "rejected_titles": self.rejected_titles[:limit],
+            "near_miss_titles": self.near_miss_titles[:limit],
         }
 
 
@@ -132,6 +136,7 @@ class RunRecorder:
         topic_dedup_count: int,
         topic_dedup_removed: int,
         selected_count: int,
+        near_miss_count: int = 0,
     ) -> None:
         """Persist the selected items and the reasons the rest were dropped."""
         self.record_stage("filtered", items)
@@ -145,17 +150,19 @@ class RunRecorder:
                 "threshold_count": threshold_count,
                 "topic_dedup_count": topic_dedup_count,
                 "topic_dedup_removed": topic_dedup_removed,
+                "near_miss_count": near_miss_count,
                 "filter_diagnostics": diagnostics.as_dict(),
             },
         )
         logger.info(
             "filter diagnostics: kept=%d below_threshold=%d unscored=%d "
-            "missing_analysis=%d topic_dedup_removed=%d",
+            "missing_analysis=%d topic_dedup_removed=%d near_miss_admitted=%d",
             selected_count,
             diagnostics.below_threshold,
             diagnostics.unscored,
             diagnostics.missing_analysis,
             topic_dedup_removed,
+            diagnostics.near_miss_admitted,
         )
 
     def record_summary(self, language: str, markdown: str) -> None:

@@ -27,7 +27,11 @@ in the runtime configuration.
 5. **Profile filtering** — If a runtime threshold is configured for the resolved
    profile, only items meeting it continue. Without a threshold, analyzed items
    continue without score filtering.
-6. **Digest selection** — Topic deduplication runs within each profile. Optional
+6. **Near-miss fill** — When `near_miss_floor` is configured for a profile and
+   the digest is still below `digest.max_items`, rejected items at or above that
+   floor fill the remaining capacity, highest score first. See
+   [Near-Miss Fill](#near-miss-fill).
+7. **Digest selection** — Topic deduplication runs within each profile. Optional
    category quotas and a final item cap select the items to enrich.
 
 Analysis and enrichment concurrency are configured through
@@ -110,6 +114,46 @@ If the distribution piles up at one value, the model is not using the scale
 and no threshold placement will separate the tiers well. Lower the threshold
 and let `digest.max_items` trim the digest instead: items are ranked by score,
 so a wider candidate pool keeps the ranking meaningful.
+
+## Near-Miss Fill
+
+A threshold places a hard cut inside a score band the model only resolves
+loosely: the same item can score 4 and 5 on different runs. `near_miss_floor`
+removes the cliff without weakening what a profile admits outright:
+
+```json
+{
+  "processing": {
+    "profile_settings": {
+      "ai-security": {
+        "threshold": 4.5,
+        "near_miss_floor": 4.0
+      }
+    }
+  }
+}
+```
+
+With this configuration an `ai-security` item scoring 5.0 or higher is selected
+as usual, and an item scoring 4.0–4.9 is only used when the digest would
+otherwise ship under `digest.max_items`. Properties worth relying on:
+
+- **Ranked, never first-come.** Near-misses are sorted by score, so they cannot
+  displace a threshold survivor or outrank a better near-miss.
+- **Bounded by capacity.** Without `digest.max_items` there is no unused
+  capacity to fill and the floor never applies.
+- **Last resort only.** If threshold survivors already reach `max_items`, no
+  near-miss is added.
+- **Per profile.** One profile can fill and another can stay strict; leaving
+  `near_miss_floor` unset keeps the old threshold-only behavior exactly.
+- **Duplicates are filtered cheaply.** Topic deduplication runs before the fill,
+  so an exact URL or title repeat of a selected item is skipped instead of being
+  paid for with an extra AI dedup call.
+
+`meta.json` records what happened: `near_miss_count` is how many near-misses
+reached the digest, and `filter_diagnostics.near_miss_admitted` plus
+`filter_diagnostics.near_miss_titles` name them. Rejected items that were not
+admitted stay in `below_threshold`.
 
 ## When Analysis Fails Entirely
 

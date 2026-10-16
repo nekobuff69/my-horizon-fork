@@ -19,6 +19,7 @@
       },
       "tech-blog": {
         "threshold": 4.0,
+        "near_miss_floor": 3.0,
         "topic_dedup": false
       },
       "finance-news": {

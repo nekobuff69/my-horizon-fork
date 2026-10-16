@@ -7,7 +7,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, List, Literal, Optional
+from typing import Dict, FrozenSet, List, Literal, Optional
 from urllib.parse import unquote_plus, urlsplit
 import httpx
 from rich.console import Console
@@ -118,6 +118,7 @@ class FilteringPipelineResult:
     topic_dedup_removed: int
     balanced_digest: BalancedDigestResult
     eligible_count: Optional[int] = None
+    near_miss_items: List[ContentItem] = field(default_factory=list)
 
 
 @dataclass
@@ -326,12 +327,18 @@ class HorizonOrchestrator:
             )
             important_items = filtering_result.items
             self.run_recorder.record_filtering(
-                self.collect_filter_diagnostics(analyzed_items),
+                self.collect_filter_diagnostics(
+                    analyzed_items,
+                    near_miss_ids=frozenset(
+                        item.id for item in filtering_result.near_miss_items
+                    ),
+                ),
                 items=important_items,
                 threshold_count=filtering_result.threshold_count,
                 topic_dedup_count=filtering_result.topic_dedup_count,
                 topic_dedup_removed=filtering_result.topic_dedup_removed,
                 selected_count=len(important_items),
+                near_miss_count=len(filtering_result.near_miss_items),
             )
 
             # Show per-sub-source selection breakdown
@@ -488,7 +495,7 @@ class HorizonOrchestrator:
             List[ContentItem]: All fetched items
         """
         self.last_fetch_report = None
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=30.0, trust_env=True) as client:
             tasks = []
 
             # GitHub sources
@@ -912,7 +919,22 @@ class HorizonOrchestrator:
             ),
             reverse=True,
         )
+        near_miss = self.select_near_miss_items(
+            eligible, items, threshold=threshold
+        )
+        if near_miss:
+            eligible = eligible + near_miss
+            if log:
+                self.console.print(
+                    f"{self.icons['filter']} Filled {len(near_miss)} near-miss "
+                    "item(s) below the profile threshold into unused digest "
+                    "capacity\n"
+                )
         balanced = self.apply_balanced_digest(eligible, log=log)
+        admitted_ids = {item.id for item in balanced.items}
+        admitted_near_miss = [
+            item for item in near_miss if item.id in admitted_ids
+        ]
         return FilteringPipelineResult(
             items=balanced.items,
             threshold_count=initial.threshold_count,
@@ -920,7 +942,84 @@ class HorizonOrchestrator:
             topic_dedup_removed=initial.topic_dedup_removed,
             balanced_digest=balanced,
             eligible_count=len(eligible),
+            near_miss_items=admitted_near_miss,
         )
+
+    def select_near_miss_items(
+        self,
+        selected: List[ContentItem],
+        pool: List[ContentItem],
+        *,
+        threshold: Optional[float] = None,
+    ) -> List[ContentItem]:
+        """Choose sub-threshold items to fill unused digest capacity.
+
+        A profile opts in with ``profile_settings.<id>.near_miss_floor``: only
+        rejected items scoring at or above that floor are eligible, and only
+        while the digest is below ``digest.max_items``. Candidates are ranked by
+        score, so a near-miss never displaces a threshold survivor, and items
+        already in ``selected`` are never returned twice.
+        """
+        max_items = self.config.digest.max_items
+        if max_items is None:
+            return []
+        budget = max_items - len(selected)
+        if budget <= 0:
+            return []
+
+        taken_ids = {item.id for item in selected}
+        taken_urls = {str(item.url) for item in selected}
+        taken_titles = {item.title.strip().casefold() for item in selected}
+
+        candidates: List[ContentItem] = []
+        for item in pool:
+            if item.id in taken_ids:
+                continue
+            floor = self.near_miss_floor(item)
+            if floor is None:
+                continue
+            score = (
+                item.processing.analysis.score
+                if item.processing and item.processing.analysis
+                else None
+            )
+            if score is None or score < floor:
+                continue
+            # Topic dedup runs on threshold survivors only, so reject the
+            # obvious same-story repeats here instead of paying for AI dedup.
+            url = str(item.url)
+            title = item.title.strip().casefold()
+            if url in taken_urls or title in taken_titles:
+                continue
+            taken_ids.add(item.id)
+            taken_urls.add(url)
+            taken_titles.add(title)
+            candidates.append(item)
+
+        candidates.sort(
+            key=lambda item: (
+                -(
+                    item.processing.analysis.score
+                    if item.processing
+                    and item.processing.analysis
+                    and item.processing.analysis.score is not None
+                    else -1
+                ),
+                -item.published_at.timestamp(),
+                item.id,
+            ),
+        )
+        return candidates[:budget]
+
+    def near_miss_floor(self, item: ContentItem) -> Optional[float]:
+        """Return the profile's near-miss floor, or None when it is not set."""
+        if not item.processing or not item.processing.analysis:
+            return None
+        profile_id = item.processing.classification.profile
+        settings = self.config.processing.profile_settings.get(profile_id)
+        if settings is None:
+            return None
+        return settings.near_miss_floor
 
     def passes_profile_filter(
         self,
@@ -942,10 +1041,16 @@ class HorizonOrchestrator:
     def collect_filter_diagnostics(
         self,
         items: List[ContentItem],
+        *,
+        near_miss_ids: FrozenSet[str] = frozenset(),
     ) -> FilterDiagnostics:
         """Explain why each analyzed item did not survive the profile filter."""
         diagnostics = FilterDiagnostics()
         for item in items:
+            if item.id in near_miss_ids:
+                diagnostics.near_miss_admitted += 1
+                diagnostics.near_miss_titles.append(item.title)
+                continue
             if self.passes_profile_filter(item):
                 continue
             analysis = item.processing.analysis if item.processing else None
@@ -1146,7 +1251,7 @@ class HorizonOrchestrator:
             f"{len(twitter_items)} Twitter items..."
         )
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=30.0, trust_env=True) as client:
             if tw_cfg.mode == "playwright":
                 self.console.print(
                     "   [yellow]Reply expansion not yet supported in Playwright mode.[/yellow]"

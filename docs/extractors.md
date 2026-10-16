@@ -7,6 +7,20 @@ title: Content Extractors
 
 Extractors fetch and parse the full text of a linked article, replacing the brief excerpt a feed normally provides. They are opt-in per RSS source via the `content_extractor` field.
 
+## When to enable
+
+Check what the feed itself delivers before wiring an extractor. Newsletter and
+analysis feeds routinely ship one sentence, and the analysis stage then scores a
+headline against a prompt that asks for verified evidence — which is how a
+substantive post lands one point below the threshold. Measured on a Substack
+security feed, the same article went from a 138-character excerpt to 19,442
+characters of real text.
+
+Skip the extractor when the feed already carries the article body (Alignment
+Forum, most large publishers) or when the publisher blocks automated fetches.
+Both cases cost a request per item and change nothing: extraction failure always
+falls back to the feed excerpt.
+
 ## How it works
 
 1. The RSS scraper parses the feed as usual.

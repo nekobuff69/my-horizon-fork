@@ -265,6 +265,12 @@ is greater than or equal to that threshold. Set it to `null` or omit settings fo
 a profile to bypass score filtering. An MCP threshold supplied for a single
 operation takes precedence over these configured values.
 
+`near_miss_floor` is optional and must sit below `threshold`. Items scoring
+between the two are held back as candidates and only used when the digest is
+still under `digest.max_items`, highest score first, so they can never displace a
+threshold survivor. Leave it unset to keep the digest threshold-only. See
+[Near-Miss Fill](scoring.md#near-miss-fill).
+
 The top-level `collection` configuration controls `time_window_hours`. Optional
 balanced digest limits such as `category_groups` and `max_items` belong to the
 top-level `digest` configuration and run after profile filtering and topic
