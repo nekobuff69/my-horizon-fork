@@ -140,7 +140,35 @@ def test_should_fallback_detects_retryable_errors():
     assert ChainedAIClient._should_fallback(Exception("502 bad gateway")) is True
     assert ChainedAIClient._should_fallback(Exception("503 service unavailable")) is True
     assert ChainedAIClient._should_fallback(Exception("Empty response from provider")) is True
+    assert (
+        ChainedAIClient._should_fallback(
+            Exception("Error code: 410 - Model deepseek-v4-flash has been deprecated.")
+        )
+        is True
+    )
+    assert (
+        ChainedAIClient._should_fallback(
+            Exception("400 Upstream request failed: Model is unavailable.")
+        )
+        is True
+    )
     assert ChainedAIClient._should_fallback(Exception("some random error")) is False
+
+
+def test_fallback_on_model_deprecated():
+    """A deprecated model (410) falls back to the next model in the chain."""
+    cfg1 = _make_config(AIProvider.OPENAI, model="dead-model")
+    cfg2 = _make_config(AIProvider.OPENAI, model="live-model")
+    client1 = _DummyClient(
+        exc=Exception("Error code: 410 - {'error': {'type': 'ModelDeprecated'}}")
+    )
+    client2 = _DummyClient(result="fallback ok")
+
+    chained = ChainedAIClient([cfg1, cfg2], clients=[client1, client2])
+    result = asyncio.run(chained.complete("sys", "usr"))
+
+    assert result == "fallback ok"
+    assert len(client2.calls) == 1
 
 
 def test_lazy_initialization():
@@ -259,13 +287,47 @@ def test_create_chained_client_applies_azure_connection_defaults():
     assert azure.api_version == "2024-10-21"
 
 
-def test_create_chained_client_rejects_unknown_provider():
-    """_create_chained_client rejects unknown providers in chain."""
+def test_create_chained_client_treats_unknown_entry_as_model_id():
+    """Unknown chain entries become model ids on the configured provider."""
     config = AIConfig(
         provider=AIProvider.OPENAI,
         model="m1",
         api_key_env="K1",
-        provider_chain="openai,unknownprovider",
+        base_url="https://gateway.example/v1",
+        provider_chain="openai,deposed-model-v9",
     )
-    with pytest.raises(ValueError, match="Unsupported AI provider in chain"):
-        _create_chained_client(config)
+    chained = _create_chained_client(config)
+    assert len(chained.configs) == 2
+    assert chained.configs[0].provider == AIProvider.OPENAI
+    model_entry = chained.configs[1]
+    assert model_entry.provider == AIProvider.OPENAI
+    assert model_entry.model == "deposed-model-v9"
+    assert model_entry.base_url == "https://gateway.example/v1"
+    assert model_entry.api_key_env == "K1"
+    assert model_entry.provider_chain is None
+
+
+def test_create_chained_client_supports_model_ids_on_configured_gateway():
+    """A chain of model ids keeps the configured endpoint and settings."""
+    config = AIConfig(
+        provider=AIProvider.OPENAI,
+        model="qwen3.8-flash",
+        api_key_env="K1",
+        base_url="https://gateway.example/v1",
+        headers={"x-opencode-session": "abc"},
+        temperature=0.25,
+        provider_chain="qwen3.8-flash,mimo-v2.5,glm-5.3-flash",
+    )
+    chained = _create_chained_client(config)
+    assert [entry.model for entry in chained.configs] == [
+        "qwen3.8-flash",
+        "mimo-v2.5",
+        "glm-5.3-flash",
+    ]
+    for entry in chained.configs:
+        assert entry.provider == AIProvider.OPENAI
+        assert entry.base_url == "https://gateway.example/v1"
+        assert entry.api_key_env == "K1"
+        assert entry.headers == {"x-opencode-session": "abc"}
+        assert entry.temperature == 0.25
+        assert entry.provider_chain is None

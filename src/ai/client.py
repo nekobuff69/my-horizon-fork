@@ -618,8 +618,9 @@ class ChainedAIClient(AIClient):
                 last_error = exc
                 if i < len(self.configs) - 1:
                     logger.warning(
-                        "Provider %s failed (%s), falling back to %s...",
-                        self.configs[i].provider.value, exc, self.configs[i + 1].provider.value,
+                        "Provider %s model %s failed (%s), falling back to %s...",
+                        self.configs[i].provider.value, self.configs[i].model, exc,
+                        self.configs[i + 1].model,
                     )
         raise RuntimeError(f"All providers failed. Last error: {last_error}")
 
@@ -633,13 +634,20 @@ class ChainedAIClient(AIClient):
             return True
         if "502" in msg or "503" in msg or "service unavailable" in msg:
             return True
+        if "410" in msg or "deprecated" in msg or "model is unavailable" in msg:
+            return True
         if "empty response" in msg:
             return True
         return False
 
 
 def _create_chained_client(config: AIConfig) -> ChainedAIClient:
-    """Build a ChainedAIClient from a comma-separated provider chain."""
+    """Build a ChainedAIClient from a comma-separated provider chain.
+
+    Each entry is either a known provider name (expanded with that
+    provider's defaults) or a model id served by the configured
+    provider's endpoint (e.g. several models behind one gateway).
+    """
     provider_chain = config.provider_chain or ""
     provider_names = [p.strip() for p in provider_chain.split(",") if p.strip()]
     if not provider_names:
@@ -650,7 +658,12 @@ def _create_chained_client(config: AIConfig) -> ChainedAIClient:
         try:
             provider = AIProvider(name)
         except ValueError:
-            raise ValueError(f"Unsupported AI provider in chain: {name}")
+            # Not a provider name: treat as a model id on the configured
+            # provider/endpoint (same base_url, key, and headers).
+            chain_configs.append(
+                config.model_copy(update={"model": name, "provider_chain": None})
+            )
+            continue
 
         defaults = AI_PROVIDER_DEFAULTS.get(provider, {})
         base_url = config.base_url if provider == config.provider else defaults.get("base_url")
