@@ -1126,7 +1126,7 @@ The publisher creates an orphan Pages branch on the first run, then updates that
 
 Alternatively, schedule Horizon with **GitHub Actions** using the [daily workflow template](../.github/workflows/daily-summary.yml.disabled). The template is disabled in this repository; configure it for your deployment and rename it to `daily-summary.yml` to enable it.
 
-To use GitHub Pages, enable Pages for the repository and point its source at the publisher's branch (`gh-pages` by default).
+To use GitHub Pages, enable Pages for the repository and point its source at the publisher's branch (`gh-pages` by default). On a free plan, Pages is only available for public repositories.
 
 ## MCP Server
 
