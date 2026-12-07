@@ -1105,9 +1105,28 @@ docker compose run --rm --entrypoint uv horizon run horizon-wechat test --lang z
 
 ## Static Site
 
-Horizon writes generated summaries to `data/summaries/` (or `<data-dir>/summaries/` when `--data-dir` is set) and copies publishable Markdown into `docs/` for the GitHub Pages site. The repository includes a disabled daily workflow template at [`.github/workflows/daily-summary.yml.disabled`](../.github/workflows/daily-summary.yml.disabled). Configure it for your deployment and rename it to `daily-summary.yml` to enable scheduled generation.
+Horizon writes generated summaries to `data/summaries/` (or `<data-dir>/summaries/` when `--data-dir` is set) and writes Jekyll posts into `docs/_posts/`. Writing those files does not publish them; GitHub Pages only serves the branch configured as its source.
 
-To use GitHub Pages, enable Pages for the repository and run the scheduled workflow or trigger it manually. The generated site is built from the `docs/` directory.
+Enable the publisher to push the site from every run:
+
+```json
+{
+  "github_pages": {
+    "enabled": true,
+    "remote": "origin",
+    "branch": "gh-pages",
+    "site_dir": "docs"
+  }
+}
+```
+
+The publisher creates an orphan Pages branch on the first run, then updates that branch from a temporary git worktree. Generated posts are force-added, so the `docs/_posts/*.md` ignore rule does not block them. Files already on the branch are kept, so earlier posts survive. The run fails with a `git` error when the push cannot be completed (missing credentials, no network), and `github_pages` in the run's `meta.json` records the outcome. The push uses whatever credentials the repository already uses for `git push`.
+
+`site_dir` is resolved against the working directory the run starts from, matching where the pipeline writes the posts. Set `url` and `baseurl` in `docs/_config.yml` to match the repository's Pages URL; for a project site that is `https://<user>.github.io` and `/<repo>`.
+
+Alternatively, schedule Horizon with **GitHub Actions** using the [daily workflow template](../.github/workflows/daily-summary.yml.disabled). The template is disabled in this repository; configure it for your deployment and rename it to `daily-summary.yml` to enable it.
+
+To use GitHub Pages, enable Pages for the repository and point its source at the publisher's branch (`gh-pages` by default). On a free plan, Pages is only available for public repositories.
 
 ## MCP Server
 

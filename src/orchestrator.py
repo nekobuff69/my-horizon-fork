@@ -17,6 +17,7 @@ from .models import Config, ContentItem
 from .storage.manager import StorageManager, safe_output_path
 from .timeutils import local_today_str
 from .services.email import EmailManager
+from .services.github_pages import publish_site
 from .services.webhook import WebhookNotifier
 from .services.wechat import WeChatNotifier
 from .scrapers.github import GitHubScraper
@@ -370,7 +371,7 @@ class HorizonOrchestrator:
                     f"{self.icons['save']} Saved {lang.upper()} summary to: {summary_path}\n"
                 )
 
-                # Copy to docs/ for GitHub Pages
+                # Write the static-site post that the Pages publisher pushes
                 try:
                     from pathlib import Path
 
@@ -402,8 +403,8 @@ class HorizonOrchestrator:
                         f.write(front_matter + summary_content)
 
                     self.console.print(
-                        f"{self.icons['document']} Copied {lang.upper()} summary "
-                        f"to GitHub Pages: {dest_path}\n"
+                        f"{self.icons['document']} Wrote {lang.upper()} static-site post: "
+                        f"{dest_path}\n"
                     )
                 except Exception as e:
                     self.console.print(
@@ -433,9 +434,30 @@ class HorizonOrchestrator:
                 if self.wechat_notifier:
                     await self.wechat_notifier.send_daily_summary(summary, lang)
 
-            # Only items that reached a digest count as published; anything
-            # filtered out stays eligible for a later run.
+            # The digest was delivered above, so its items count as published
+            # even if the Pages deploy fails; leaving them unseen would repeat
+            # them in the next digest. Filtered items stay eligible.
             self.record_published(important_items, today)
+
+            # 8. Publish the static site to the GitHub Pages branch
+            publish_result = publish_site(self.config.github_pages, date=today)
+            if publish_result.status != "disabled":
+                self.run_recorder.record_meta(
+                    {"github_pages": publish_result.to_dict()}
+                )
+                if publish_result.published:
+                    self.console.print(
+                        f"{self.icons['success']} Published static site to "
+                        f"{self.config.github_pages.remote}/"
+                        f"{publish_result.branch} "
+                        f"({publish_result.detail})\n"
+                    )
+                elif publish_result.status == "unchanged":
+                    self.console.print(
+                        f"{self.icons['detail']} Static site unchanged on "
+                        f"{self.config.github_pages.remote}/"
+                        f"{publish_result.branch}\n"
+                    )
 
             self.console.print(
                 f"[bold green]{self.icons['success']} "

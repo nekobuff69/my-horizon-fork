@@ -525,6 +525,18 @@ class WebhookConfig(BaseModel):
         return v
 
 
+class GitHubPagesConfig(BaseModel):
+    """Publish the generated static site to a GitHub Pages branch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    remote: str = "origin"
+    branch: str = "gh-pages"
+    site_dir: str = "docs"
+    commit_message: str = "Daily summary: {date}"
+
+
 class WeChatConfig(BaseModel):
     """Optional iLink delivery; credentials live in the data directory's session file."""
 
@@ -653,3 +665,4 @@ class Config(BaseModel):
     email: Optional[EmailConfig] = None
     webhook: Optional[WebhookConfig] = None
     wechat: Optional[WeChatConfig] = None
+    github_pages: GitHubPagesConfig = Field(default_factory=GitHubPagesConfig)

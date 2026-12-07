@@ -255,5 +255,11 @@
       }
     },
     "headers": ""
+  },
+  "github_pages": {
+    "enabled": false,
+    "remote": "origin",
+    "branch": "gh-pages",
+    "site_dir": "docs"
   }
 }

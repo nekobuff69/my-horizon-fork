@@ -165,6 +165,13 @@ class RunRecorder:
             diagnostics.near_miss_admitted,
         )
 
+    def record_meta(self, payload: dict[str, Any]) -> None:
+        """Merge run-level metadata, such as delivery or publish results."""
+        run_id = self._require_run()
+        if run_id is None:
+            return
+        self._store.update_meta(run_id, payload)
+
     def record_summary(self, language: str, markdown: str) -> None:
         run_id = self._require_run()
         if run_id is not None:

@@ -2,11 +2,12 @@ name: Deploy Docs
 
 on:
   push:
-    branches: [main]
-    paths: ['docs/**']
+    paths: ['docs/**', '.github/workflows/deploy-docs.yml']
+  workflow_dispatch:
 
 jobs:
   deploy:
+    if: github.event_name == 'workflow_dispatch' || github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     permissions:
       contents: write
