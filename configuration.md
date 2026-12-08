@@ -1120,7 +1120,7 @@ Enable the publisher to push the site from every run:
 }
 ```
 
-The publisher creates an orphan Pages branch on the first run, then updates that branch from a temporary git worktree. Generated posts are force-added, so the `docs/_posts/*.md` ignore rule does not block them. Files already on the branch are kept, so earlier posts survive. The run fails with a `git` error when the push cannot be completed (missing credentials, no network), and `github_pages` in the run's `meta.json` records the outcome. The push uses whatever credentials the repository already uses for `git push`.
+The publisher creates an orphan Pages branch on the first run, then updates that branch from a temporary git worktree. Generated posts are force-added, so the `docs/_posts/*.md` ignore rule does not block them. Files already on the branch are kept, so earlier posts survive. The run fails with a `git` error when the push cannot be completed (missing credentials, no network), and `github_pages` in the run's `meta.json` records the outcome. The push uses whatever credentials the repository already uses for `git push`. Transient proxy/TLS failures are retried for about seven minutes; if the push still fails, the built commit is kept at `refs/horizon/pages-pending` and the next run pushes it before building anything new. To retry it by hand, run `git push <remote> refs/horizon/pages-pending:refs/heads/<branch>`.
 
 `site_dir` is resolved against the working directory the run starts from, matching where the pipeline writes the posts. Set `url` and `baseurl` in `docs/_config.yml` to match the repository's Pages URL; for a project site that is `https://<user>.github.io` and `/<repo>`.
 
