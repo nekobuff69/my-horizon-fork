@@ -193,11 +193,8 @@ def test_transient_failure_surfaces_after_all_attempts(monkeypatch, tmp_path):
             ["push", "origin", "HEAD:gh-pages"], cwd=tmp_path
         )
 
-    assert len(calls) == github_pages._NETWORK_ATTEMPTS
-    assert delays == [
-        github_pages._NETWORK_BACKOFF_SECONDS,
-        github_pages._NETWORK_BACKOFF_SECONDS * 2,
-    ]
+    assert len(calls) == len(github_pages._NETWORK_RETRY_DELAYS) + 1
+    assert delays == list(github_pages._NETWORK_RETRY_DELAYS)
 
 
 def test_fetch_missing_remote_branch_is_tolerated(monkeypatch, tmp_path):
@@ -209,6 +206,73 @@ def test_fetch_missing_remote_branch_is_tolerated(monkeypatch, tmp_path):
     monkeypatch.setattr(github_pages, "_run_git", missing)
 
     github_pages._fetch_pages_branch(tmp_path, "origin", "gh-pages")
+
+
+def test_failed_push_keeps_pending_commit(pages_repo, monkeypatch):
+    work, remote = pages_repo
+    (work / "docs" / "_posts" / "2026-12-06-summary-en.md").write_text(
+        "# new\n", encoding="utf-8"
+    )
+    real_network = github_pages._run_git_network
+
+    def failing_push(args, *, cwd, check=True):
+        if args[0] == "push":
+            raise GitHubPagesError("git push failed: fatal: GnuTLS, handshake failed")
+        return real_network(args, cwd=cwd, check=check)
+
+    monkeypatch.setattr(github_pages, "_run_git_network", failing_push)
+
+    with pytest.raises(GitHubPagesError, match="GnuTLS"):
+        publish_site(enabled_config(), date="2026-12-06")
+
+    assert "gh-pages" not in git("branch", "--list", cwd=remote)
+    pending = git("rev-parse", github_pages._PENDING_REF, cwd=work)
+    assert git("log", "-1", "--format=%s", pending, cwd=work) == (
+        "Daily summary: 2026-12-06"
+    )
+
+
+def test_next_publish_finishes_the_pending_deploy(pages_repo, tmp_path, monkeypatch):
+    work, remote = pages_repo
+    (work / "docs" / "_posts" / "2026-12-06-summary-en.md").write_text(
+        "# new\n", encoding="utf-8"
+    )
+    real_network = github_pages._run_git_network
+
+    def failing_push(args, *, cwd, check=True):
+        if args[0] == "push":
+            raise GitHubPagesError("git push failed: fatal: GnuTLS, handshake failed")
+        return real_network(args, cwd=cwd, check=check)
+
+    monkeypatch.setattr(github_pages, "_run_git_network", failing_push)
+    with pytest.raises(GitHubPagesError):
+        publish_site(enabled_config(), date="2026-12-06")
+
+    monkeypatch.setattr(github_pages, "_run_git_network", real_network)
+
+    result = publish_site(enabled_config(), date="2026-12-06")
+
+    assert result.status == "unchanged"
+    checkout = branch_files(remote, "gh-pages", tmp_path, "pending")
+    assert (checkout / "_posts" / "2026-12-06-summary-en.md").read_text(
+        encoding="utf-8"
+    ) == "# new\n"
+    assert git("for-each-ref", "--format=%(refname)", "refs/horizon", cwd=work) == ""
+
+
+def test_stale_pending_commit_is_dropped(pages_repo, monkeypatch):
+    work, _ = pages_repo
+    head = git("rev-parse", "HEAD", cwd=work)
+    git("update-ref", github_pages._PENDING_REF, head, cwd=work)
+
+    def rejected(args, *, cwd, check=True):
+        raise GitHubPagesError("git push failed: ! [rejected] (non-fast-forward)")
+
+    monkeypatch.setattr(github_pages, "_run_git_network", rejected)
+
+    github_pages._publish_pending_pages_commit(work, enabled_config())
+
+    assert git("for-each-ref", "--format=%(refname)", "refs/horizon", cwd=work) == ""
 
 
 def test_git_timeout_is_reported_as_transient(monkeypatch, tmp_path):

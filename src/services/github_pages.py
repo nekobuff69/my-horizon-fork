@@ -28,13 +28,15 @@ logger = logging.getLogger(__name__)
 
 PublishStatus = Literal["disabled", "published", "unchanged", "failed"]
 
-# Network git operations (fetch/push) go through the user's proxy and fail
-# transiently: TLS handshake resets, DNS hiccups, RPC timeouts. Retry those
-# instead of losing the deploy; permanent failures (auth, non-fast-forward)
-# surface immediately.
-_NETWORK_ATTEMPTS = 3
-_NETWORK_BACKOFF_SECONDS = 5
+# Network git operations (fetch/push) go through the user's proxy, which fails
+# in waves: 12 of 15 probes failed over 93 seconds, then every probe succeeded.
+# Retry long enough to ride out a wave; permanent failures (auth,
+# non-fast-forward) surface immediately.
+_NETWORK_RETRY_DELAYS = (5, 15, 30, 60, 120, 180)
 _NETWORK_TIMEOUT_SECONDS = 120
+# A failed push keeps its commit here so the next run or a manual
+# `git push <remote> <ref>:<branch>` can finish the deploy.
+_PENDING_REF = "refs/horizon/pages-pending"
 _TRANSIENT_GIT_ERRORS = (
     "gnutls",
     "handshake",
@@ -134,8 +136,8 @@ def _run_git_network(
     check: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     """Run a network git command, retrying transient proxy/TLS failures."""
-    delay = _NETWORK_BACKOFF_SECONDS
-    for attempt in range(1, _NETWORK_ATTEMPTS + 1):
+    attempts = len(_NETWORK_RETRY_DELAYS) + 1
+    for attempt in range(1, attempts + 1):
         completed = _run_git(
             args, cwd=cwd, check=False, timeout=_NETWORK_TIMEOUT_SECONDS
         )
@@ -143,21 +145,21 @@ def _run_git_network(
             return completed
 
         message = (completed.stderr or completed.stdout).strip()
-        if attempt == _NETWORK_ATTEMPTS or not _is_transient_git_error(message):
+        if attempt == attempts or not _is_transient_git_error(message):
             if check:
                 raise GitHubPagesError(f"git {' '.join(args)} failed: {message}")
             return completed
 
+        delay = _NETWORK_RETRY_DELAYS[attempt - 1]
         logger.warning(
             "git %s failed (attempt %d/%d), retrying in %ds: %s",
             " ".join(args),
             attempt,
-            _NETWORK_ATTEMPTS,
+            attempts,
             delay,
             message,
         )
         time.sleep(delay)
-        delay *= 2
 
     raise AssertionError("unreachable")
 
@@ -177,6 +179,53 @@ def _fetch_pages_branch(repo_root: Path, remote: str, branch: str) -> None:
     if _is_missing_remote_branch(message):
         return
     raise GitHubPagesError(f"git fetch --quiet {remote} {branch} failed: {message}")
+
+
+def _pending_pages_commit(repo_root: Path) -> str | None:
+    completed = _run_git(
+        ["rev-parse", "--verify", "--quiet", _PENDING_REF],
+        cwd=repo_root,
+        check=False,
+    )
+    revision = completed.stdout.strip()
+    return revision or None
+
+
+def _clear_pending_pages_commit(repo_root: Path) -> None:
+    _run_git(["update-ref", "-d", _PENDING_REF], cwd=repo_root, check=False)
+
+
+def _publish_pending_pages_commit(repo_root: Path, config: GitHubPagesConfig) -> None:
+    """Push a commit kept by a failed run, so a later run finishes that deploy."""
+    revision = _pending_pages_commit(repo_root)
+    if revision is None:
+        return
+    try:
+        _run_git_network(
+            [
+                "push",
+                "--quiet",
+                config.remote,
+                f"{_PENDING_REF}:refs/heads/{config.branch}",
+            ],
+            cwd=repo_root,
+        )
+    except GitHubPagesError as exc:
+        message = str(exc).lower()
+        if "non-fast-forward" in message or "rejected" in message:
+            logger.warning(
+                "dropping stale pending Pages commit %s: %s", revision, exc
+            )
+            _clear_pending_pages_commit(repo_root)
+            return
+        raise
+    _clear_pending_pages_commit(repo_root)
+    logger.info(
+        "published pending Pages commit %s to %s/%s",
+        revision,
+        config.remote,
+        config.branch,
+    )
 
 
 def _repo_root() -> Path:
@@ -231,6 +280,9 @@ def publish_site(
         raise GitHubPagesError(
             f"{source} has no _posts directory; nothing to publish"
         )
+
+    # Finish a deploy an earlier run could not push before building another.
+    _publish_pending_pages_commit(repo_root, config)
 
     branch = config.branch
     branch_ref = f"refs/remotes/{config.remote}/{branch}"
@@ -306,10 +358,32 @@ def publish_site(
             ["rev-parse", "--short", "HEAD"], cwd=worktree
         ).stdout.strip()
 
-        _run_git_network(
-            ["push", "--quiet", config.remote, f"HEAD:{branch}"],
-            cwd=worktree,
-        )
+        try:
+            _run_git_network(
+                ["push", "--quiet", config.remote, f"HEAD:{branch}"],
+                cwd=worktree,
+            )
+        except GitHubPagesError:
+            full_revision = _run_git(
+                ["rev-parse", "HEAD"], cwd=worktree, check=False
+            ).stdout.strip()
+            if full_revision:
+                _run_git(
+                    ["update-ref", _PENDING_REF, full_revision],
+                    cwd=repo_root,
+                    check=False,
+                )
+                logger.warning(
+                    "kept failed Pages commit %s at %s; run "
+                    "`git push %s %s:refs/heads/%s` to retry it",
+                    revision,
+                    _PENDING_REF,
+                    config.remote,
+                    _PENDING_REF,
+                    branch,
+                )
+            raise
+        _clear_pending_pages_commit(repo_root)
         logger.info("published %s to %s/%s at %s", source, config.remote, branch, revision)
         return PublishResult("published", branch, revision)
     except Exception:
